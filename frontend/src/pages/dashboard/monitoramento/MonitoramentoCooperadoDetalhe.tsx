@@ -17,6 +17,7 @@ import ModalSubstituicaoCooperado from './ModalSubstituicaoCooperado';
 import HistoricoSubstituicoes from './HistoricoSubstituicoes';
 import { rotuloTipoUsuario, TipoUsuario } from '../../../api/usuariosApi';
 import ModalResetSenhaCooperado from './ModalResetSenhaCooperado';
+import { usePermissoes } from '../../../auth/PermissoesContext';
 
 interface Props {
   candidatoId: number;
@@ -41,6 +42,12 @@ const formatarTipoEvento = (tipo?: string) => {
 
 export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, onVoltar }) => {
   const { showToast } = useToast();
+  const { temPermissao } = usePermissoes();
+  // Ajustes, complementos, alteração de operação e reset de senha exigem "monitoramento.editar";
+  // observações exigem "monitoramento.observacoes" (mesma regra do servidor)
+  const podeEditar = temPermissao('monitoramento.editar');
+  const podeObservar = temPermissao('monitoramento.observacoes');
+  const semPermissaoEditar = 'Sem permissão: "Editar apontamentos e registrar ajustes" em Permissões e Grupos';
   const [detalhes, setDetalhes] = useState<DetalhesCooperadoMonitoramento | null>(null);
   const [abaAtiva, setAbaAtiva] = useState<
     'dados' | 'apontamentos' | 'atividades_app' | 'horas' | 'bonificacoes' | 'historico_operacao' | 'auditoria' | 'acoes'
@@ -199,14 +206,16 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
                 <span className="badge-status-dot" /> Inativo
               </span>
             )}
-            <button
-              type="button"
-              className="btn-action-view"
-              onClick={() => setModalAlteracaoOperacaoAberto(true)}
-              style={{ fontSize: 13, padding: '6px 12px' }}
-            >
-              Alterar Operação
-            </button>
+            {podeEditar && (
+              <button
+                type="button"
+                className="btn-action-view"
+                onClick={() => setModalAlteracaoOperacaoAberto(true)}
+                style={{ fontSize: 13, padding: '6px 12px' }}
+              >
+                Alterar Operação
+              </button>
+            )}
           </div>
         </div>
 
@@ -378,13 +387,15 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
           <div className="monitoramento-table-card">
             <div className="table-card-header" style={{ justifyContent: 'space-between' }}>
               <h3 className="table-card-title">Operação & Posto Vigente</h3>
-              <button
-                type="button"
-                className="btn-action-view"
-                onClick={() => setModalAlteracaoOperacaoAberto(true)}
-              >
-                Alterar Operação
-              </button>
+              {podeEditar && (
+                <button
+                  type="button"
+                  className="btn-action-view"
+                  onClick={() => setModalAlteracaoOperacaoAberto(true)}
+                >
+                  Alterar Operação
+                </button>
+              )}
             </div>
             <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14, fontSize: 13.5 }}>
               <div><strong>Tomador:</strong> {cooperado.alocacao?.empresaNome || 'Sem alocação'}</div>
@@ -478,22 +489,26 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <div style={{ display: 'inline-flex', gap: 6 }}>
-                            <button
-                              type="button"
-                              className="btn-action-edit"
-                              onClick={() => setApontamentoParaEditar(ap)}
-                              title="Editar apontamento e registrar ajuste"
-                            >
-                              Editar
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-action-obs"
-                              onClick={() => setApontamentoParaObs(ap)}
-                              title="Adicionar ou alterar observação"
-                            >
-                              Obs
-                            </button>
+                            {podeEditar && (
+                              <button
+                                type="button"
+                                className="btn-action-edit"
+                                onClick={() => setApontamentoParaEditar(ap)}
+                                title="Editar apontamento e registrar ajuste"
+                              >
+                                Editar
+                              </button>
+                            )}
+                            {podeObservar && (
+                              <button
+                                type="button"
+                                className="btn-action-obs"
+                                onClick={() => setApontamentoParaObs(ap)}
+                                title="Adicionar ou alterar observação"
+                              >
+                                Obs
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -596,30 +611,32 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
                 Horas excedentes, adicional noturno e descontos lançados pela Supervisão.
               </p>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                className="btn-action-view"
-                onClick={() => abrirLancamento('hora_adicional')}
-              >
-                + Horas Excedentes
-              </button>
-              <button
-                type="button"
-                className="btn-action-view"
-                onClick={() => abrirLancamento('adicional_noturno')}
-              >
-                + Adicional Noturno
-              </button>
-              <button
-                type="button"
-                className="btn-action-view"
-                style={{ color: '#dc2626', borderColor: '#fca5a5' }}
-                onClick={() => abrirLancamento('desconto')}
-              >
-                - Desconto de Horas
-              </button>
-            </div>
+            {podeEditar && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn-action-view"
+                  onClick={() => abrirLancamento('hora_adicional')}
+                >
+                  + Horas Excedentes
+                </button>
+                <button
+                  type="button"
+                  className="btn-action-view"
+                  onClick={() => abrirLancamento('adicional_noturno')}
+                >
+                  + Adicional Noturno
+                </button>
+                <button
+                  type="button"
+                  className="btn-action-view"
+                  style={{ color: '#dc2626', borderColor: '#fca5a5' }}
+                  onClick={() => abrirLancamento('desconto')}
+                >
+                  - Desconto de Horas
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="table-responsive">
@@ -669,15 +686,17 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
                         <td>{comp.criado_por_nome || 'Supervisão'}</td>
                         <td>{parseDataHoraServidor(comp.criado_em).toLocaleDateString('pt-BR')}</td>
                         <td style={{ textAlign: 'center' }}>
-                          <button
-                            type="button"
-                            className="btn-action-delete"
-                            onClick={() => handleExcluirComplemento(comp.id)}
-                            title="Cancelar lançamento"
-                            style={{ color: '#dc2626', background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 600 }}
-                          >
-                            ✕ Cancelar
-                          </button>
+                          {podeEditar && (
+                            <button
+                              type="button"
+                              className="btn-action-delete"
+                              onClick={() => handleExcluirComplemento(comp.id)}
+                              title="Cancelar lançamento"
+                              style={{ color: '#dc2626', background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 600 }}
+                            >
+                              ✕ Cancelar
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -699,13 +718,15 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
                 Lançamentos de bonificações financeiras autorizadas pela Supervisão.
               </p>
             </div>
-            <button
-              type="button"
-              className="btn-primary-filter"
-              onClick={() => abrirLancamento('bonificacao')}
-            >
-              + Registrar Bonificação
-            </button>
+            {podeEditar && (
+              <button
+                type="button"
+                className="btn-primary-filter"
+                onClick={() => abrirLancamento('bonificacao')}
+              >
+                + Registrar Bonificação
+              </button>
+            )}
           </div>
 
           <div className="table-responsive">
@@ -742,13 +763,15 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
                       <td>{boni.criado_por_nome || 'Supervisão'}</td>
                       <td>{parseDataHoraServidor(boni.criado_em).toLocaleDateString('pt-BR')}</td>
                       <td style={{ textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleExcluirComplemento(boni.id)}
-                          style={{ color: '#dc2626', background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 600 }}
-                        >
-                          ✕ Cancelar
-                        </button>
+                        {podeEditar && (
+                          <button
+                            type="button"
+                            onClick={() => handleExcluirComplemento(boni.id)}
+                            style={{ color: '#dc2626', background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 600 }}
+                          >
+                            ✕ Cancelar
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -769,13 +792,15 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
                 Histórico cronológico e imutável de trocas de vaga, postos, turnos e funções.
               </p>
             </div>
-            <button
-              type="button"
-              className="btn-action-view"
-              onClick={() => setModalAlteracaoOperacaoAberto(true)}
-            >
-              + Nova Alteração de Operação
-            </button>
+            {podeEditar && (
+              <button
+                type="button"
+                className="btn-action-view"
+                onClick={() => setModalAlteracaoOperacaoAberto(true)}
+              >
+                + Nova Alteração de Operação
+              </button>
+            )}
           </div>
 
           <div style={{ padding: 24 }}>
@@ -925,6 +950,8 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
               type="button"
               className="btn-primary-filter"
               onClick={() => setModalSubstituicaoAberto(true)}
+              disabled={!podeEditar}
+              title={podeEditar ? undefined : semPermissaoEditar}
             >
               Alterar Vaga / Posto
             </button>
@@ -942,6 +969,8 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
               className="btn-primary-filter"
               style={{ background: '#d97706' }}
               onClick={() => setModalResetSenhaAberto(true)}
+              disabled={!podeEditar}
+              title={podeEditar ? undefined : semPermissaoEditar}
             >
               Solicitar Reset de Senha
             </button>

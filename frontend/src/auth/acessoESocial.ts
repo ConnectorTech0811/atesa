@@ -1,5 +1,6 @@
 import { useAuth } from './AuthContext';
 import { usePermissoes } from './PermissoesContext';
+import { permitido } from './regrasPermissao';
 
 /**
  * Acesso ao eSocial — mesma regra do servidor (beneficios-service/src/routes/esocial.js):
@@ -12,11 +13,12 @@ import { usePermissoes } from './PermissoesContext';
  *  - Administrador e Suporte têm acesso total.
  */
 export function calcularAcessoESocial(perfil: string | undefined, p: Record<string, boolean>) {
-  const total = perfil === 'administrador' || perfil === 'suporte';
-  const modulo = total || (perfil === 'beneficios' ? p.esocial !== false : p.esocial === true);
-  const folha = total || p.esocial_folha === true;
+  // Regra única (regrasPermissao.ts); Suporte segue as permissões como os demais (2026-12-01)
+  const modulo = permitido(perfil, p, 'esocial');
+  const folha = permitido(perfil, p, 'esocial_folha');
+  const total = perfil === 'administrador';
   const item = (id: string) => total || ((modulo || folha) && p[id] !== false);
-  const fechamento = total || (perfil === 'faturamento' ? p.esocial_fechamento !== false : p.esocial_fechamento === true);
+  const fechamento = permitido(perfil, p, 'esocial_fechamento');
   return {
     podeVer: modulo,
     podeFolha: folha,
@@ -24,7 +26,7 @@ export function calcularAcessoESocial(perfil: string | undefined, p: Record<stri
     podeImportar: item('esocial.importar'),
     podeConfigurar: item('esocial.configurar'),
     podeFechar: fechamento,
-    podeReabrir: total || (fechamento && p['esocial_fechamento.reabrir'] !== false),
+    podeReabrir: permitido(perfil, p, 'esocial_fechamento.reabrir'),
   };
 }
 

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../config/database.js';
 import {
+  buscarEmpresaCompletaPorId,
   atualizarEmpresa,
   atualizarRegiaoEmpresa,
   atualizarTelefoneEmpresa,
@@ -21,6 +22,7 @@ import { buscarRegiao } from '../clients/regioesServiceClient.js';
 import { listarExecutivosPorRegiao } from '../clients/usuariosServiceClient.js';
 import { validarCnpj } from '../utils/validarCnpj.js';
 import { validarCpf } from '../utils/validarCpf.js';
+import { exigirPermissao } from '../../../shared/src/permissoes.js';
 
 const STATUS_HISTORICO_CONSULTOR = [
   'apresentacao_enviada',
@@ -128,7 +130,7 @@ router.get('/empresas/buscar', async (req, res) => {
   }
 });
 
-router.post('/empresas', async (req, res) => {
+router.post('/empresas', exigirPermissao('empresas.criar'), async (req, res) => {
   const {
     cooperativa,
     consultorNome,
@@ -310,67 +312,79 @@ router.post('/empresas', async (req, res) => {
   }
 });
 
-// Edição completa pelo Cadastro de Empresas (2026-11-27): mesmos campos e validações do cadastro.
+// Edição da empresa: Cadastro de Empresas (todos os campos, 2026-11-27) e Painel Executivo (parte dos campos).
+// Campo não enviado mantém o valor atual — o Painel Executivo não manda WhatsApp, CPF, consultor nem região
+// (2026-12-01: a versão de 27/11 exigia WhatsApp e apagava esses campos). Devolve a empresa atualizada.
 // Trocar a região não refaz o rodízio: o executivo de contas continua o mesmo.
-router.put('/empresas/:id', async (req, res) => {
+router.put('/empresas/:id', exigirPermissao('empresas.editar', 'executivo.editar_empresa'), async (req, res) => {
   const d = req.body ?? {};
+  const veio = (k) => Object.prototype.hasOwnProperty.call(d, k) && d[k] !== undefined;
   const texto = (v) => (v === undefined || v === null || String(v).trim() === '' ? null : String(v).trim());
-  if (!texto(d.nomeEmpresa) || !texto(d.whatsapp) || !texto(d.emailEmpresa)) {
-    return res.status(400).json({ erro: 'Preencha os campos obrigatórios: nome da empresa, WhatsApp e e-mail.' });
-  }
-  let cnpjLimpo = null;
-  if (texto(d.cnpj)) {
-    cnpjLimpo = String(d.cnpj).replace(/[.\-\/\s]/g, '').toUpperCase();
-    if (!validarCnpj(cnpjLimpo)) return res.status(400).json({ erro: 'CNPJ inválido.' });
-  }
-  let cpfLimpo = null;
-  if (texto(d.cpf)) {
-    cpfLimpo = String(d.cpf).replace(/\D/g, '');
-    if (!validarCpf(cpfLimpo)) return res.status(400).json({ erro: 'CPF inválido.' });
-  }
-  if (cnpjLimpo && cpfLimpo) return res.status(400).json({ erro: 'Informe CNPJ ou CPF, não os dois.' });
   try {
-    const empresa = await buscarEmpresaPorId(req.params.id);
-    if (!empresa) return res.status(404).json({ erro: 'Empresa não encontrada.' });
+    const atual = await buscarEmpresaCompletaPorId(req.params.id);
+    if (!atual) return res.status(404).json({ erro: 'Empresa não encontrada.' });
+    const valor = (k, coluna) => (veio(k) ? texto(d[k]) : (atual[coluna] ?? null));
+
+    const nomeEmpresa = valor('nomeEmpresa', 'nome_empresa');
+    const emailEmpresa = valor('emailEmpresa', 'email_empresa');
+    const whatsapp = valor('whatsapp', 'whatsapp');
+    if (!nomeEmpresa || !emailEmpresa) return res.status(400).json({ erro: 'Nome da empresa e e-mail são obrigatórios.' });
+    if (veio('whatsapp') && !whatsapp) return res.status(400).json({ erro: 'Informe o WhatsApp.' });
+
+    let cnpj = atual.cnpj ?? null;
+    if (veio('cnpj')) {
+      cnpj = texto(d.cnpj) ? String(d.cnpj).replace(/[.\-\/\s]/g, '').toUpperCase() : null;
+      if (cnpj && !validarCnpj(cnpj)) return res.status(400).json({ erro: 'CNPJ inválido.' });
+    }
+    let cpf = atual.cpf ?? null;
+    if (veio('cpf')) {
+      cpf = texto(d.cpf) ? String(d.cpf).replace(/\D/g, '') : null;
+      if (cpf && !validarCpf(cpf)) return res.status(400).json({ erro: 'CPF inválido.' });
+    }
+    if (veio('cnpj') && veio('cpf') && cnpj && cpf) return res.status(400).json({ erro: 'Informe CNPJ ou CPF, não os dois.' });
 
     // Unicidade de e-mail/telefone, excluindo a própria empresa
-    const emailExistente = await verificarEmailDuplicado(texto(d.emailEmpresa), req.params.id);
+    const emailExistente = await verificarEmailDuplicado(emailEmpresa, req.params.id);
     if (emailExistente) {
       return res.status(409).json({ erro: `E-mail já cadastrado para a empresa "${emailExistente.nome_empresa}".`, campo: 'email' });
     }
-    if (texto(d.telefoneEmpresa)) {
-      const telExistente = await verificarTelefoneDuplicado(texto(d.telefoneEmpresa), req.params.id);
+    const telefoneEmpresa = valor('telefoneEmpresa', 'telefone_empresa');
+    if (veio('telefoneEmpresa') && telefoneEmpresa) {
+      const telExistente = await verificarTelefoneDuplicado(telefoneEmpresa, req.params.id);
       if (telExistente) {
         return res.status(409).json({ erro: `Telefone já cadastrado para a empresa "${telExistente.nome_empresa}".`, campo: 'telefone' });
       }
     }
     let regiao = null;
-    const trocarRegiao = d.regiaoId !== undefined && d.regiaoId !== null && d.regiaoId !== '' && Number(d.regiaoId) !== Number(empresa.regiao_id ?? 0);
-    if (trocarRegiao) {
+    if (veio('regiaoId') && d.regiaoId !== null && d.regiaoId !== '' && Number(d.regiaoId) !== Number(atual.regiao_id ?? 0)) {
       regiao = await buscarRegiao(Number(d.regiaoId)).catch(() => null);
       if (!regiao) return res.status(400).json({ erro: 'Região/filial não encontrada.' });
     }
+    const dataPrimeiroContato = veio('dataPrimeiroContato')
+      ? (texto(d.dataPrimeiroContato)?.slice(0, 10) ?? null)
+      : (atual.data_primeiro_contato ? String(atual.data_primeiro_contato).slice(0, 10) : null);
 
     await atualizarEmpresa(req.params.id, {
-      consultorNome: texto(d.consultorNome),
-      nomeEmpresa: texto(d.nomeEmpresa),
-      cnpj: cnpjLimpo,
-      cpf: cpfLimpo,
-      cep: texto(d.cep),
-      rua: texto(d.rua),
-      numero: texto(d.numero),
-      complemento: texto(d.complemento),
-      bairro: texto(d.bairro),
-      cidade: texto(d.cidade),
-      uf: texto(d.uf)?.toUpperCase().slice(0, 2) ?? null,
-      emailEmpresa: texto(d.emailEmpresa),
-      telefoneEmpresa: texto(d.telefoneEmpresa),
-      whatsapp: texto(d.whatsapp),
-      representante: texto(d.representante),
-      dataPrimeiroContato: texto(d.dataPrimeiroContato),
+      consultorNome: valor('consultorNome', 'consultor_nome'),
+      nomeEmpresa,
+      cnpj,
+      cpf,
+      cep: valor('cep', 'cep'),
+      rua: valor('rua', 'rua'),
+      numero: valor('numero', 'numero'),
+      complemento: valor('complemento', 'complemento'),
+      bairro: valor('bairro', 'bairro'),
+      cidade: valor('cidade', 'cidade'),
+      uf: valor('uf', 'uf')?.toUpperCase().slice(0, 2) ?? null,
+      emailEmpresa,
+      telefoneEmpresa,
+      whatsapp,
+      representante: valor('representante', 'representante'),
+      dataPrimeiroContato,
+      status: veio('status') && texto(d.status) ? texto(d.status) : atual.status,
     });
     if (regiao) await atualizarRegiaoEmpresa(req.params.id, regiao.id, regiao.nome);
-    res.json({ ok: true });
+    res.json(await buscarEmpresaCompletaPorId(req.params.id));
   } catch (erro) {
     if (erro.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ erro: 'Já existe uma empresa com este CNPJ/CPF.' });
@@ -382,7 +396,7 @@ router.put('/empresas/:id', async (req, res) => {
 
 // Edição rápida pelo card: telefone e/ou região (filial cadastrada errada).
 // Trocar a região não refaz o rodízio: o executivo de contas continua o mesmo.
-router.patch('/empresas/:id', async (req, res) => {
+router.patch('/empresas/:id', exigirPermissao('empresas.editar'), async (req, res) => {
   const { telefoneEmpresa, regiaoId } = req.body ?? {};
   const trocarRegiao = regiaoId !== undefined && regiaoId !== null && regiaoId !== '';
   if (!telefoneEmpresa && !trocarRegiao) return res.status(400).json({ erro: 'Informe o telefone ou a região.' });
@@ -422,7 +436,7 @@ router.get('/empresas/:id/historico', async (req, res) => {
   }
 });
 
-router.post('/empresas/:id/historico', async (req, res) => {
+router.post('/empresas/:id/historico', exigirPermissao('empresas.historico'), async (req, res) => {
   const { status, dataRegistro, observacoes } = req.body ?? {};
 
   if (!status || !STATUS_HISTORICO_CONSULTOR.includes(status)) {

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useToast } from '../../../components/ToastContext';
+import { usePermissoes } from '../../../auth/PermissoesContext';
 import { parseDataHoraServidor } from '../../../utils/formatters';
 import { rotuloTipoUsuario, TipoUsuario } from '../../../api/usuariosApi';
 import {
@@ -63,6 +64,8 @@ const Ajuda: React.FC<{ children: React.ReactNode }> = ({ children }) => <small 
 /** Regras de apuração das jornadas, por cliente (menu Supervisão). */
 export const RegrasApuracao: React.FC = () => {
   const { showToast } = useToast();
+  // Alterar a regra (salvar / voltar ao padrão) exige "monitoramento.editar" — mesma regra do servidor
+  const podeEditar = usePermissoes().temPermissao('monitoramento.editar');
   const [empresas, setEmpresas] = useState<{ id: number; nome_empresa: string }[]>([]);
   const [comRegra, setComRegra] = useState<ClienteComRegra[]>([]);
   const [empresaId, setEmpresaId] = useState<number | ''>('');
@@ -108,7 +111,7 @@ export const RegrasApuracao: React.FC = () => {
 
   const salvar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!regras || !empresaId) return;
+    if (!regras || !empresaId || !podeEditar) return;
     setSalvando(true);
     try {
       await salvarRegrasApuracao(Number(empresaId), regras);
@@ -186,15 +189,22 @@ export const RegrasApuracao: React.FC = () => {
                   {' '}Vale para a planilha e para novas apurações dos processos de faturamento deste cliente.
                 </p>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                {regras.personalizadas && (
-                  <button type="button" className="btn-cancel" onClick={restaurar} disabled={salvando}>Voltar ao padrão</button>
-                )}
-                <button type="submit" className="btn-primary-filter" disabled={salvando}>
-                  {salvando ? 'Salvando...' : regras.personalizadas ? 'Salvar regra do cliente' : 'Personalizar para este cliente'}
-                </button>
-              </div>
+              {podeEditar ? (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {regras.personalizadas && (
+                    <button type="button" className="btn-cancel" onClick={restaurar} disabled={salvando}>Voltar ao padrão</button>
+                  )}
+                  <button type="submit" className="btn-primary-filter" disabled={salvando}>
+                    {salvando ? 'Salvando...' : regras.personalizadas ? 'Salvar regra do cliente' : 'Personalizar para este cliente'}
+                  </button>
+                </div>
+              ) : (
+                <span style={{ fontSize: 12.5, color: '#64748b' }}>Somente consulta: alterar a regra exige &quot;Editar apontamentos e registrar ajustes&quot; em Permissões e Grupos.</span>
+              )}
             </div>
+
+            {/* Sem permissão de edição os campos ficam só para consulta */}
+            <fieldset disabled={!podeEditar} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
 
             <Secao titulo="Horas extras, faltas e atrasos">
               <div className="filter-item">
@@ -296,6 +306,7 @@ export const RegrasApuracao: React.FC = () => {
                 <Ajuda>Entrada até este tempo antes/depois do início previsto é ligada ao plantão da escala.</Ajuda>
               </div>
             </Secao>
+            </fieldset>
           </form>
 
           {/* ── Histórico de alterações da regra do cliente ── */}

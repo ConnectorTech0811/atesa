@@ -190,7 +190,7 @@ const TaxasImpostos: React.FC = () => {
   };
 
   const handleAdicionarCargo = () => {
-    if (!novoCargo.trim()) return;
+    if (!podeEditar || !novoCargo.trim()) return;
     const lista = [...(cargos['ATESA'] || [])];
     if (!lista.includes(novoCargo.trim().toUpperCase())) {
       lista.push(novoCargo.trim().toUpperCase());
@@ -337,25 +337,28 @@ const TaxasImpostos: React.FC = () => {
             Estes cargos aparecem disponíveis no seletor de funções em todas as propostas comerciais do Painel Executivo.
           </p>
 
-          <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
-            <input
-              type="text"
-              placeholder="Digite o nome do novo cargo (ex: NUTRICIONISTA)..."
-              value={novoCargo}
-              onChange={(e) => setNovoCargo(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') handleAdicionarCargo(); }}
-              style={{
-                flex: 1,
-                padding: '8px 12px',
-                borderRadius: 6,
-                border: '1px solid #ccc',
-                fontSize: 13,
-              }}
-            />
-            <IonButton size="small" color="primary" shape="round" onClick={handleAdicionarCargo}>
-              <IconPlus size={14} style={{ marginRight: 4 }} /> Adicionar Cargo
-            </IonButton>
-          </div>
+          {/* Incluir/remover cargos: mesma permissão das alíquotas ("taxas.editar") */}
+          {podeEditar && (
+            <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
+              <input
+                type="text"
+                placeholder="Digite o nome do novo cargo (ex: NUTRICIONISTA)..."
+                value={novoCargo}
+                onChange={(e) => setNovoCargo(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleAdicionarCargo(); }}
+                style={{
+                  flex: 1,
+                  padding: '8px 12px',
+                  borderRadius: 6,
+                  border: '1px solid #ccc',
+                  fontSize: 13,
+                }}
+              />
+              <IonButton size="small" color="primary" shape="round" onClick={handleAdicionarCargo}>
+                <IconPlus size={14} style={{ marginRight: 4 }} /> Adicionar Cargo
+              </IonButton>
+            </div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 10 }}>
             {listaCargosAtuais.map((cargo, idx) => (
@@ -374,20 +377,22 @@ const TaxasImpostos: React.FC = () => {
                 <span style={{ fontSize: 13, fontWeight: 600, color: '#334155' }}>
                   {idx + 1}. {cargo}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => handleRemoverCargo(cargo)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: '#dc2626',
-                    cursor: 'pointer',
-                    padding: 4,
-                  }}
-                  title="Remover cargo"
-                >
-                  <IconTrash size={14} />
-                </button>
+                {podeEditar && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoverCargo(cargo)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#dc2626',
+                      cursor: 'pointer',
+                      padding: 4,
+                    }}
+                    title="Remover cargo"
+                  >
+                    <IconTrash size={14} />
+                  </button>
+                )}
               </div>
             ))}
           </div>

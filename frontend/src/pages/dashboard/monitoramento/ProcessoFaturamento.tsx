@@ -189,9 +189,11 @@ interface Props {
   empresaId: number | '';
   competencia: string;
   nomeEmpresa?: string;
+  /** Motivo para bloquear "Criar processo" (cliente sem informações na competência); vazio = liberado. */
+  bloqueioCriacao?: string;
 }
 
-export const ProcessoFaturamento: React.FC<Props> = ({ empresaId, competencia, nomeEmpresa }) => {
+export const ProcessoFaturamento: React.FC<Props> = ({ empresaId, competencia, nomeEmpresa, bloqueioCriacao = '' }) => {
   const { showToast } = useToast();
   const [processos, setProcessos] = useState<Processo[]>([]);
   const [unidades, setUnidades] = useState<UnidadeFaturamento[]>([]);
@@ -265,8 +267,9 @@ export const ProcessoFaturamento: React.FC<Props> = ({ empresaId, competencia, n
   };
 
   const handleCriar = async () => {
-    if (!empresaId) { showToast('Selecione o cliente (empresa).', 'warning'); return; }
+    if (!empresaId) { showToast('Selecione um cliente com informações (marcado com ✓) no topo da página.', 'warning'); return; }
     if (!competenciaValida) { showToast('Informe a competência no topo da página.', 'warning'); return; }
+    if (bloqueioCriacao) { showToast(`Não foi possível criar o processo: ${bloqueioCriacao}`, 'warning'); return; }
     setCriando(true);
     try {
       const r = await criarProcessoFaturamento({
@@ -406,10 +409,17 @@ export const ProcessoFaturamento: React.FC<Props> = ({ empresaId, competencia, n
             <input id="novo-processo-cc" className="filter-input" value={novoCentroCusto} maxLength={100} disabled={!empresaId}
               onChange={(e) => setNovoCentroCusto(e.target.value)} placeholder="Ex.: CC-UTI" />
           </div>
-          <button type="button" className="btn-primary-filter" onClick={handleCriar} disabled={criando || !empresaId || !competenciaValida} style={{ flex: '0 0 auto' }}>
+          {/* Bloqueado continua clicável para explicar o motivo (botão disabled não reage ao clique) */}
+          <button type="button" className="btn-primary-filter" onClick={handleCriar} disabled={criando}
+            aria-disabled={!!bloqueioCriacao || !empresaId || !competenciaValida} title={bloqueioCriacao || undefined}
+            style={{ flex: '0 0 auto', ...(bloqueioCriacao || !empresaId || !competenciaValida ? { opacity: 0.55, cursor: 'not-allowed' } : {}) }}>
+            {(bloqueioCriacao || !empresaId) && !criando && '🔒 '}
             {criando ? 'Criando...' : '+ Criar processo'}
           </button>
         </div>
+        {bloqueioCriacao && (
+          <p role="alert" style={{ margin: '8px 0 0', fontSize: 12.5, color: '#991b1b', fontWeight: 600 }}>🔒 Criar processo bloqueado: {bloqueioCriacao}</p>
+        )}
         {empresaId && (
           <p style={{ margin: '8px 0 0', fontSize: 12, color: '#64748b' }}>
             {unidades.length === 0

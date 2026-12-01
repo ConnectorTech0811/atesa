@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { criarVerificadorAcesso } from '../../../shared/src/auth.js';
+import { temPermissao } from '../../../shared/src/permissoes.js';
 import {
   listarParametros,
   atualizarParametros,
@@ -33,6 +34,8 @@ router.get(['/taxas', '/'], async (req, res) => {
 router.put(['/taxas/parametros', '/parametros'], async (req, res) => {
   const usuario = soAdmin(req, res);
   if (!usuario) return;
+  // Item "Editar alíquotas" de Permissões e Grupos (2026-12-01)
+  if (!temPermissao(req, 'taxas.editar')) return res.status(403).json({ erro: 'Seu usuário não tem permissão para editar taxas e impostos.' });
   try {
     await atualizarParametros(req.body);
     res.json({ ok: true });
@@ -46,6 +49,8 @@ router.put(['/taxas/parametros', '/parametros'], async (req, res) => {
 router.put(['/taxas/cargos/:cooperativa', '/cargos/:cooperativa'], async (req, res) => {
   const usuario = soAdmin(req, res);
   if (!usuario) return;
+  // Item "Editar alíquotas" de Permissões e Grupos (2026-12-01)
+  if (!temPermissao(req, 'taxas.editar')) return res.status(403).json({ erro: 'Seu usuário não tem permissão para editar taxas e impostos.' });
   const { cooperativa } = req.params;
   const { cargos } = req.body;
   if (!Array.isArray(cargos)) {

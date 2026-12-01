@@ -27,11 +27,17 @@ function periodoCompetencia(competencia: string): { dataInicio: string; dataFim:
  */
 export const Supervisao: React.FC = () => {
   const { usuario } = useAuth();
-  const { permissoes } = usePermissoes();
+  const { permissoes, temPermissao } = usePermissoes();
   // Produtividade e processos de faturamento: mesma permissão do Faturamento
   const verProdutividade = calcularAcessoFaturamento(usuario?.perfil, permissoes);
+  // Relatórios usam apontamentos e cooperados: basta um dos dois itens liberado
+  const verRelatorios = temPermissao('monitoramento.apontamentos') || temPermissao('monitoramento.cooperados');
   const history = useHistory();
-  const [abaAtiva, setAbaAtiva] = useState<AbaSupervisao>('relatorios');
+  const [abaEscolhida, setAbaAtiva] = useState<AbaSupervisao | null>(null);
+  // Primeira aba visível (as permissões chegam depois da montagem; aba bloqueada volta para Regras)
+  const abaAtiva: AbaSupervisao = abaEscolhida && (abaEscolhida !== 'relatorios' || verRelatorios)
+    ? abaEscolhida
+    : verRelatorios ? 'relatorios' : 'regras';
   const [cooperadoSelecionadoId, setCooperadoSelecionadoId] = useState<number | null>(null);
 
   // Apontamentos ficam só no Monitoramento (2026-11-27): o Fechamento leva o filtro para lá
@@ -63,19 +69,21 @@ export const Supervisao: React.FC = () => {
       ) : (
         <>
           <div className="monitoramento-tabs-nav">
-            <button
-              type="button"
-              className={`monitoramento-tab-btn ${abaAtiva === 'relatorios' ? 'active' : ''}`}
-              onClick={() => setAbaAtiva('relatorios')}
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <line x1="16" y1="13" x2="8" y2="13" />
-                <line x1="16" y1="17" x2="8" y2="17" />
-              </svg>
-              Relatórios da Supervisão
-            </button>
+            {verRelatorios && (
+              <button
+                type="button"
+                className={`monitoramento-tab-btn ${abaAtiva === 'relatorios' ? 'active' : ''}`}
+                onClick={() => setAbaAtiva('relatorios')}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="16" y1="13" x2="8" y2="13" />
+                  <line x1="16" y1="17" x2="8" y2="17" />
+                </svg>
+                Relatórios da Supervisão
+              </button>
+            )}
             <button
               type="button"
               className={`monitoramento-tab-btn ${abaAtiva === 'regras' ? 'active' : ''}`}
@@ -132,7 +140,7 @@ export const Supervisao: React.FC = () => {
             </button>
           </div>
 
-          {abaAtiva === 'relatorios' && <MonitoramentoRelatorios />}
+          {abaAtiva === 'relatorios' && verRelatorios && <MonitoramentoRelatorios />}
           {abaAtiva === 'regras' && <RegrasApuracao />}
           {abaAtiva === 'produtividade' && verProdutividade && <ProdutividadeProcessos embutido />}
           {abaAtiva === 'vagas' && <SolicitacoesVaga />}

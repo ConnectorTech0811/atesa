@@ -11,6 +11,7 @@ import {
   listarUsuarios,
 } from '../repositories/usuariosRepository.js';
 import { validarCpf } from '../utils/validarCpf.js';
+import { exigirPermissao, temPermissao } from '../../../shared/src/permissoes.js';
 
 const TIPOS_VALIDOS = [
   'administrador',
@@ -53,8 +54,12 @@ router.get('/usuarios/executivos', async (req, res) => {
   }
 });
 
-router.post('/usuarios', async (req, res) => {
+router.post('/usuarios', exigirPermissao('usuarios.criar'), async (req, res) => {
   const { nome, email, cpf, telefone, senha, tipoUsuario, ehExecutivo, regiaoId } = req.body ?? {};
+  // Só Administrador cria Administrador
+  if (tipoUsuario === 'administrador' && req.headers['x-usuario-tipo'] !== 'administrador') {
+    return res.status(403).json({ erro: 'Somente um Administrador pode cadastrar outro Administrador.' });
+  }
 
   if (!nome || !email || !cpf || !senha || !tipoUsuario || !regiaoId) {
     return res.status(400).json({ erro: 'Preencha nome, e-mail, CPF, senha, tipo de usuário e região.' });
@@ -111,9 +116,10 @@ router.post('/usuarios', async (req, res) => {
   }
 });
 
-router.put('/usuarios/:id', async (req, res) => {
+router.put('/usuarios/:id', exigirPermissao('usuarios.editar'), async (req, res) => {
   const id = Number(req.params.id);
   const { nome, email, telefone, tipoUsuario, ehExecutivo, regiaoId, ativo } = req.body ?? {};
+  const solicitanteAdmin = req.headers['x-usuario-tipo'] === 'administrador';
 
   if (!nome || !email || !tipoUsuario || regiaoId === undefined || ativo === undefined) {
     return res.status(400).json({ erro: 'Preencha nome, e-mail, tipo de usuário, região e status.' });
@@ -134,6 +140,19 @@ router.put('/usuarios/:id', async (req, res) => {
   const existente = await buscarUsuarioPorId(id).catch(() => null);
   if (!existente) return res.status(404).json({ erro: 'Usuário não encontrado.' });
 
+  // Só Administrador promove a Administrador ou altera um Administrador
+  if (!solicitanteAdmin && (tipoUsuario === 'administrador' || existente.tipo_usuario === 'administrador')) {
+    return res.status(403).json({ erro: 'Somente um Administrador pode alterar ou promover um Administrador.' });
+  }
+  // Ninguém altera o próprio perfil (evita se promover)
+  if (!solicitanteAdmin && id === Number(req.headers['x-usuario-id']) && tipoUsuario !== existente.tipo_usuario) {
+    return res.status(403).json({ erro: 'Você não pode alterar o seu próprio perfil.' });
+  }
+  // Inativar/reativar exige o item próprio
+  if (Boolean(ativo) !== Boolean(existente.ativo) && !temPermissao(req, 'usuarios.inativar')) {
+    return res.status(403).json({ erro: 'Seu usuário não tem permissão para inativar ou reativar usuários.' });
+  }
+
   try {
     const deveSerExecutivo = tipoUsuario === 'consultor' || tipoUsuario === 'executivo_contas' ? Boolean(ehExecutivo) : false;
     await atualizarUsuario(id, { nome, email, telefone, tipoUsuario, ehExecutivo: deveSerExecutivo, regiaoId, ativo });
@@ -150,14 +169,14 @@ router.put('/usuarios/:id', async (req, res) => {
   }
 });
 
-router.patch('/usuarios/:id/forcar-troca-senha', async (req, res) => {
+router.patch('/usuarios/:id/forcar-troca-senha', exigirPermissao('usuarios.resetar_senha'), async (req, res) => {
   const solicitanteTipo = req.headers['x-usuario-tipo'];
-  if (solicitanteTipo !== 'administrador') {
-    return res.status(403).json({ erro: 'Sem permissão.' });
-  }
   try {
     const existente = await buscarUsuarioPorId(Number(req.params.id)).catch(() => null);
     if (!existente) return res.status(404).json({ erro: 'Usuário não encontrado.' });
+    if (existente.tipo_usuario === 'administrador' && solicitanteTipo !== 'administrador') {
+      return res.status(403).json({ erro: 'Somente um Administrador pode pedir a troca de senha de outro Administrador.' });
+    }
     await forcarTrocaSenha(Number(req.params.id));
     res.json({ ok: true });
   } catch (erro) {

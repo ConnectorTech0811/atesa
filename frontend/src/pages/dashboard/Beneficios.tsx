@@ -389,7 +389,19 @@ const Beneficios: React.FC = () => {
   const acessoESocial = useAcessoESocial();
   const { showToast } = useToast();
   const { temPermissao } = usePermissoes();
-  const [aba, setAba] = useState<Aba>('dashboard');
+  const [aba, setAbaAtual] = useState<Aba>('dashboard');
+  // Abas conforme Permissões e Grupos (mesma regra do servidor)
+  const abaPermitida: Record<Aba, boolean> = {
+    dashboard: true,
+    adesao: true,
+    cooperados: temPermissao('beneficios.cooperados'),
+    alocacoes: true,
+    descontos: temPermissao('beneficios.descontos'),
+    esocial: acessoESocial.podeVer,
+    alertas: temPermissao('beneficios.alertas'),
+  };
+  // Atalhos (cards do dashboard, alertas etc.) não abrem aba bloqueada
+  const setAba = (a: Aba) => { if (abaPermitida[a]) setAbaAtual(a); };
   const [erro, setErro] = useState('');
 
   // ── Cooperados e Métricas Globais ─────────────────────────────────────────
@@ -474,8 +486,8 @@ const Beneficios: React.FC = () => {
         }
         return null;
       });
-    } catch {
-      setErro('Erro ao carregar vagas.');
+    } catch (e) {
+      setErro(e instanceof Error && e.message ? `Erro ao carregar vagas: ${e.message}` : 'Erro ao carregar vagas.');
     } finally {
       setCarregandoVagas(false);
     }
@@ -504,8 +516,8 @@ const Beneficios: React.FC = () => {
       // No módulo de Benefícios, apenas cooperados aprovados no pré-cadastro e não reprovados (status !== 0 && status !== 3) devem ser exibidos
       const apenasAprovadosEAtivos = lista.filter((c) => c.status !== 0 && c.status !== 3);
       setCooperados(apenasAprovadosEAtivos);
-    } catch {
-      setErro('Erro ao carregar cooperados.');
+    } catch (e) {
+      setErro(e instanceof Error && e.message ? `Erro ao carregar cooperados: ${e.message}` : 'Erro ao carregar cooperados.');
     } finally {
       setCarregandoCoop(false);
     }
@@ -558,8 +570,8 @@ const Beneficios: React.FC = () => {
   useEffect(() => { carregarCooperados(); }, [carregarCooperados]);
   useEffect(() => { carregarMetricas(); }, [carregarMetricas]);
   useEffect(() => { carregarDocsPendentes(); }, [carregarDocsPendentes]);
-  useEffect(() => { if (aba === 'alertas') carregarAlertas(); }, [aba, carregarAlertas]);
-  useEffect(() => { if (aba === 'descontos') carregarDescontos(); }, [aba, carregarDescontos]);
+  useEffect(() => { if (aba === 'alertas' && abaPermitida.alertas) carregarAlertas(); }, [aba, abaPermitida.alertas, carregarAlertas]);
+  useEffect(() => { if (aba === 'descontos' && abaPermitida.descontos) carregarDescontos(); }, [aba, abaPermitida.descontos, carregarDescontos]);
   useEffect(() => { if (aba === 'alocacoes') carregarVagas(); }, [aba, carregarVagas]);
 
   useEffect(() => {
@@ -822,7 +834,7 @@ const Beneficios: React.FC = () => {
 
       {/* Abas */}
       <div className="exec-abas" style={{ marginBottom: 24 }}>
-        {(['dashboard', 'adesao', 'cooperados', 'alocacoes', 'descontos', 'esocial', 'alertas'] as Aba[]).filter((a) => a !== 'esocial' || acessoESocial.podeVer).map((a) => (
+        {(['dashboard', 'adesao', 'cooperados', 'alocacoes', 'descontos', 'esocial', 'alertas'] as Aba[]).filter((a) => abaPermitida[a]).map((a) => (
           <button key={a} className={`exec-aba${aba === a ? ' exec-aba-ativa' : ''}`} onClick={() => setAba(a)}>
             {a === 'dashboard'
               ? <><IconChart size={15} style={{ marginRight: 6 }} />Dashboard</>
@@ -1278,7 +1290,7 @@ const Beneficios: React.FC = () => {
       )}
 
       {/* ── ABA: COOPERADOS ─────────────────────────────────────────────── */}
-      {aba === 'cooperados' && (
+      {aba === 'cooperados' && abaPermitida.cooperados && (
         <div>
           {/* Filtros */}
           <div style={{ display: 'flex', gap: 12, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -1653,7 +1665,7 @@ const Beneficios: React.FC = () => {
       )}
 
       {/* ── ABA: DESCONTOS ──────────────────────────────────────────────── */}
-      {aba === 'descontos' && (
+      {aba === 'descontos' && abaPermitida.descontos && (
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
             <div>
@@ -1759,7 +1771,7 @@ const Beneficios: React.FC = () => {
       )}
 
       {/* ── ABA: ALERTAS ────────────────────────────────────────────────── */}
-      {aba === 'alertas' && (
+      {aba === 'alertas' && abaPermitida.alertas && (
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
             <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#1b5e20', display: 'flex', alignItems: 'center', gap: 8 }}>

@@ -135,7 +135,8 @@ export function inicializarTabelasEscalaFaturamento() {
   }
   return inicializado;
 }
-inicializarTabelasEscalaFaturamento().catch(() => {});
+// Nos testes automáticos (node --test) não toca o banco: o .env aponta para a produção
+if (!process.env.NODE_TEST_CONTEXT) inicializarTabelasEscalaFaturamento().catch(() => {});
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 // Clientes permitidos (Set de empresa_id) da escalista; null = sem restrição. Ver escalistasRepository.
@@ -1183,6 +1184,50 @@ export async function excluirValoresCliente({ competencia, empresaId }) {
   return { ok: true, removidos: res.affectedRows };
 }
 
+// ── Clientes com dados na competência (Produtividade e Processos, 2026-12-01) ─────
+// Libera "Gerar planilha" e "Criar processo" só para clientes com jornadas apontadas no App
+// ou plantões na escala na competência; alocação sem nenhum dos dois não gera faturamento.
+export async function listarClientesComDados({ competencia }) {
+  await inicializarTabelasEscalaFaturamento();
+  const per = intervaloCompetencia(competencia);
+  const [apontamentos] = await pool.query(
+    `SELECT a.empresa_id, COUNT(DISTINCT ap.candidato_id, ap.data_referencia) AS jornadas
+       FROM ra_apontamentos ap
+       JOIN ra_alocacoes a ON a.id = ap.alocacao_id
+      WHERE ap.data_referencia BETWEEN ? AND ?
+      GROUP BY a.empresa_id`,
+    [per.inicio, per.fim]
+  ).catch((err) => { if (err.code === 'ER_NO_SUCH_TABLE') return [[]]; throw err; });
+  const [escalas] = await pool.query(
+    `SELECT COALESCE(s.empresa_id, p.empresa_id, a.empresa_id) AS empresa_id, COUNT(*) AS plantoes
+       FROM supervisao_escalas s
+       LEFT JOIN supervisao_pacientes p ON p.id = s.paciente_id
+       LEFT JOIN ra_alocacoes a ON a.id = s.alocacao_id
+      WHERE s.data BETWEEN ? AND ? AND s.status <> 'cancelada'
+      GROUP BY COALESCE(s.empresa_id, p.empresa_id, a.empresa_id)`,
+    [per.inicio, per.fim]
+  );
+  const [alocados] = await pool.query(
+    `SELECT empresa_id, COUNT(DISTINCT candidato_id) AS cooperados
+       FROM ra_alocacoes
+      WHERE status <> 'cancelada'
+        AND (data_inicio IS NULL OR data_inicio <= ?)
+        AND (data_fim IS NULL OR data_fim >= ?)
+      GROUP BY empresa_id`,
+    [per.fim, per.inicio]
+  );
+  const porEmpresa = new Map();
+  const item = (id) => {
+    const k = Number(id);
+    if (!porEmpresa.has(k)) porEmpresa.set(k, { empresa_id: k, jornadas: 0, plantoes: 0, cooperados_alocados: 0 });
+    return porEmpresa.get(k);
+  };
+  for (const r of apontamentos) if (r.empresa_id) item(r.empresa_id).jornadas = Number(r.jornadas) || 0;
+  for (const r of escalas) if (r.empresa_id) item(r.empresa_id).plantoes = Number(r.plantoes) || 0;
+  for (const r of alocados) if (r.empresa_id) item(r.empresa_id).cooperados_alocados = Number(r.cooperados) || 0;
+  return [...porEmpresa.values()].map((c) => ({ ...c, tem_dados: c.jornadas > 0 || c.plantoes > 0 }));
+}
+
 // ── Planilha de Faturamento / Produtividade ─────────────────────────────────
 // Uma linha por alocação (cooperado × atividade × local) da empresa na competência,
 // no mesmo formato das planilhas de produtividade enviadas aos clientes.
@@ -1354,6 +1399,8 @@ export async function gerarPlanilhaFaturamento({ empresaId, competencia }) {
       local: a.nome_unidade || empresa.nome_empresa,
       dias_mes_total: 30,
       dias_mes_fechado: a.tipo_escala === 'mensal' ? diasNoPeriodo(a) : diasTrabalhados,
+      // Jornadas do App e plantões realizados da escala que entraram na conta desta linha
+      detalhe: [...r.detalhes].sort((x, y) => `${x.data} ${x.inicio}`.localeCompare(`${y.data} ${y.inicio}`)),
       dias_trabalhados: diasTrabalhados,
       total_horas: r2(r.minutos_trabalhados / 60),
       horas_apontadas: r2(r.minutos_apontados / 60),

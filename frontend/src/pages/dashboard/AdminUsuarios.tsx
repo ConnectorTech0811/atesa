@@ -48,6 +48,9 @@ const AdminUsuarios: React.FC = () => {
   const { showToast } = useToast();
   const { usuario: usuarioLogado } = useAuth();
   const { temPermissao } = usePermissoes();
+  // Só Administrador cria/edita usuários Administrador (o servidor recusa para os demais perfis)
+  const ehAdminLogado = usuarioLogado?.perfil === 'administrador';
+  const tiposSelecionaveis = ehAdminLogado ? TIPOS_USUARIO : TIPOS_USUARIO.filter((t) => t.valor !== 'administrador');
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [regioes, setRegioes] = useState<Regiao[]>([]);
   const [filtroTipo, setFiltroTipo] = useState<TipoUsuario | ''>('');
@@ -336,7 +339,7 @@ const AdminUsuarios: React.FC = () => {
               </div>
               <div className="painel-card-acoes" style={{ flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  {temPermissao('usuarios.editar') && (
+                  {temPermissao('usuarios.editar') && (ehAdminLogado || usuario.tipo_usuario !== 'administrador') && (
                     <button className="btn-secundario" onClick={() => abrirEdicao(usuario)}>Editar</button>
                   )}
                   {temPermissao('usuarios.inativar') && usuarioLogado?.perfil === 'administrador' && usuario.id !== usuarioLogado?.id && (
@@ -450,7 +453,7 @@ const AdminUsuarios: React.FC = () => {
               <label>Tipo de usuário *</label>
               <select className="form-input" value={form.tipoUsuario} onChange={(e) => atualizarCampo('tipoUsuario', e.target.value as TipoUsuario | '')}>
                 <option value="">Selecione</option>
-                {TIPOS_USUARIO.map((t) => {
+                {tiposSelecionaveis.map((t) => {
                   const isBloqueado = t.valor === 'suporte' && limiteSuporteCriacao;
                   return (
                     <option
@@ -522,7 +525,7 @@ const AdminUsuarios: React.FC = () => {
               <label>Tipo de usuário *</label>
               <select className="form-input" value={edicao.tipoUsuario} onChange={(e) => atualizarEdicao('tipoUsuario', e.target.value as TipoUsuario | '')}>
                 <option value="">Selecione</option>
-                {TIPOS_USUARIO.map((t) => {
+                {tiposSelecionaveis.map((t) => {
                   const isBloqueado = t.valor === 'suporte' && limiteSuporteEdicao;
                   return (
                     <option
@@ -555,7 +558,8 @@ const AdminUsuarios: React.FC = () => {
           )}
 
           <div className="form-checkbox-row" style={{ marginTop: 8 }}>
-            <input id="usuario-ativo" type="checkbox" checked={edicao.ativo} onChange={(e) => atualizarEdicao('ativo', e.target.checked)} />
+            <input id="usuario-ativo" type="checkbox" checked={edicao.ativo} onChange={(e) => atualizarEdicao('ativo', e.target.checked)}
+              disabled={!temPermissao('usuarios.inativar')} title={temPermissao('usuarios.inativar') ? undefined : 'Sem permissão para inativar/reativar usuários em Permissões e Grupos'} />
             <label htmlFor="usuario-ativo">Usuário ativo</label>
           </div>
 

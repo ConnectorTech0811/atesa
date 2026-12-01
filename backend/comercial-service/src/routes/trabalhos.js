@@ -15,6 +15,8 @@ import {
   removerAtividade,
 } from '../repositories/propostaAtividadesRepository.js';
 import { obterUsuarioAutenticado } from '../../../shared/src/auth.js';
+import { exigirPermissao } from '../../../shared/src/permissoes.js';
+
 
 const TIPOS_CONTATO = ['ligacao', 'email', 'reuniao', 'visita', 'whatsapp'];
 const STATUS_VALIDOS = ['em_aberto', 'em_andamento', 'proposta_enviada', 'proposta_aceita', 'fechado', 'cancelado'];
@@ -34,7 +36,7 @@ router.get('/empresas/:empresaId/trabalhos', async (req, res) => {
   }
 });
 
-router.post('/empresas/:empresaId/trabalhos', async (req, res) => {
+router.post('/empresas/:empresaId/trabalhos', exigirPermissao('executivo.trabalhos'), async (req, res) => {
   const usuario = obterUsuarioAutenticado(req);
   if (!usuario) return res.status(401).json({ erro: 'Usuário não identificado.' });
 
@@ -59,7 +61,7 @@ router.post('/empresas/:empresaId/trabalhos', async (req, res) => {
   }
 });
 
-router.patch('/trabalhos/:id', async (req, res) => {
+router.patch('/trabalhos/:id', exigirPermissao('executivo.trabalhos'), async (req, res) => {
   const { titulo, status, observacoes } = req.body ?? {};
   if (status && !STATUS_VALIDOS.includes(status)) {
     return res.status(400).json({ erro: 'Status inválido.' });
@@ -91,7 +93,7 @@ router.get('/trabalhos/:id/contatos', async (req, res) => {
   }
 });
 
-router.post('/trabalhos/:id/contatos', async (req, res) => {
+router.post('/trabalhos/:id/contatos', exigirPermissao('executivo.contatos'), async (req, res) => {
   const usuario = obterUsuarioAutenticado(req);
   if (!usuario) return res.status(401).json({ erro: 'Usuário não identificado.' });
 
@@ -145,7 +147,7 @@ router.get('/trabalhos/:id/parametros', async (req, res) => {
   }
 });
 
-router.put('/trabalhos/:id/parametros', async (req, res) => {
+router.put('/trabalhos/:id/parametros', exigirPermissao('executivo.parametros'), async (req, res) => {
   try {
     const trabalho = await buscarTrabalhoPorId(req.params.id);
     if (!trabalho) return res.status(404).json({ erro: 'Trabalho não encontrado.' });
@@ -169,7 +171,7 @@ router.get('/trabalhos/:id/atividades', async (req, res) => {
   }
 });
 
-router.post('/trabalhos/:id/atividades', async (req, res) => {
+router.post('/trabalhos/:id/atividades', exigirPermissao('executivo.proposta', 'executivo.parametros'), async (req, res) => {
   const { atividades } = req.body ?? {};
   if (!Array.isArray(atividades) || atividades.length === 0 || atividades.length > 6) {
     return res.status(400).json({ erro: 'Envie de 1 a 6 atividades por vez.' });
@@ -188,7 +190,7 @@ router.post('/trabalhos/:id/atividades', async (req, res) => {
   }
 });
 
-router.put('/trabalhos/:trabalhoId/atividades/:id', async (req, res) => {
+router.put('/trabalhos/:trabalhoId/atividades/:id', exigirPermissao('executivo.proposta', 'executivo.parametros'), async (req, res) => {
   const { cargo, descricao, quantidade, salarioBase, vrDias, vtDias, valorVrDia, valorVtDia, adicionalNoturno, periculosidade, insalubridade, premioIncentivo, tipoEscala } = req.body ?? {};
   if (!cargo) return res.status(400).json({ erro: 'Informe o cargo.' });
   try {
@@ -200,7 +202,7 @@ router.put('/trabalhos/:trabalhoId/atividades/:id', async (req, res) => {
   }
 });
 
-router.delete('/trabalhos/:trabalhoId/atividades/:id', async (req, res) => {
+router.delete('/trabalhos/:trabalhoId/atividades/:id', exigirPermissao('executivo.proposta', 'executivo.parametros'), async (req, res) => {
   try {
     await removerAtividade(req.params.id);
     res.json({ ok: true });

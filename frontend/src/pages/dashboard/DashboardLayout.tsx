@@ -50,29 +50,26 @@ const PAGINA_INICIAL_POR_PERFIL: Record<string, string> = {
   escalista: '/dashboard/monitoramento/escalas',
 };
 
-/** Rotas permitidas por perfil. Administrador acessa tudo. */
-const ROTAS_PERMITIDAS: Record<string, string[]> = {
-  administrador: ['/dashboard/usuarios', '/dashboard/empresas', '/dashboard/executivo', '/dashboard/agenda', '/dashboard/permissoes', '/dashboard/parametro', '/dashboard/ra', '/dashboard/taxas', '/dashboard/beneficios', '/dashboard/monitoramento'],
-  consultor: ['/dashboard/empresas', '/dashboard/parametro'],
-  executivo_contas: ['/dashboard/executivo', '/dashboard/agenda', '/dashboard/parametro'],
-  parametro: ['/dashboard/parametro'],
-  ra: ['/dashboard/ra', '/dashboard/parametro'],
-  beneficios: ['/dashboard/beneficios', '/dashboard/parametro'],
-  supervisao: ['/dashboard/monitoramento', '/dashboard/agenda', '/dashboard/empresas', '/dashboard/parametro'],
-  faturamento: ['/dashboard/empresas', '/dashboard/taxas', '/dashboard/esocial-fechamento', '/dashboard/parametro'],
-  financeiro: ['/dashboard/taxas', '/dashboard/parametro'],
-  // Escalista: só a tela de Escalas (rota própria, ver calcularAcessoEscalas)
-  escalista: [],
-  suporte: ['/dashboard/usuarios', '/dashboard/empresas', '/dashboard/executivo', '/dashboard/agenda', '/dashboard/permissoes', '/dashboard/parametro', '/dashboard/ra', '/dashboard/taxas', '/dashboard/beneficios', '/dashboard/monitoramento', '/dashboard/esocial-fechamento'],
-};
-
+/**
+ * Rotas dos módulos customizáveis em Permissões e Grupos → módulo (ou item) exigido.
+ * A liberação segue a regra única de auth/regrasPermissao.ts (MODULOS_PADRAO por perfil).
+ */
+const PERMISSAO_POR_ROTA: [string, string][] = [
+  ['/dashboard/usuarios', 'usuarios'],
+  ['/dashboard/empresas', 'empresas'],
+  ['/dashboard/executivo', 'executivo'],
+  ['/dashboard/agenda', 'agenda'],
+  ['/dashboard/permissoes', 'permissoes'],
+  ['/dashboard/parametro', 'parametro'],
+  ['/dashboard/ra', 'ra'],
+  ['/dashboard/beneficios', 'beneficios'],
+  ['/dashboard/taxas', 'taxas.visualizar'],
+  ['/dashboard/monitoramento', 'monitoramento'],
+  // Menu Supervisão: mesma liberação do módulo Monitoramento
+  ['/dashboard/supervisao', 'monitoramento'],
+];
 
 const PERFIS_CONHECIDOS = Object.keys(PAGINA_INICIAL_POR_PERFIL);
-
-function podeAcessar(perfil: string, caminho: string): boolean {
-  if (perfil === 'administrador') return true;
-  return (ROTAS_PERMITIDAS[perfil] ?? []).some((r) => caminho.startsWith(r));
-}
 
 const DashboardLayout: React.FC = () => {
   const { usuario } = useAuth();
@@ -88,41 +85,15 @@ const DashboardLayout: React.FC = () => {
     if (usuario.perfil === 'administrador') return true;
     // Escalista: nenhuma outra tela além das Escalas (o servidor também bloqueia as demais rotas)
     if (usuario.perfil === 'escalista') return false;
-    // Menu Supervisão: mesma liberação do módulo Monitoramento (Permissões e Grupos)
-    if (caminho.startsWith('/dashboard/supervisao')) return podeAcessarRota('/dashboard/monitoramento');
     if (caminho.startsWith('/dashboard/esocial-fechamento')) {
       return calcularAcessoESocial(usuario.perfil, permissoes).podeFechar;
     }
     if (caminho.startsWith('/dashboard/esocial-folha')) {
       return calcularAcessoESocial(usuario.perfil, permissoes).podeFolha;
     }
-
-    // Verificar todos os módulos do sistema com permissões customizáveis
-    const modulosCustomizaveis = [
-      'usuarios',
-      'empresas',
-      'executivo',
-      'agenda',
-      'permissoes',
-      'parametro',
-      'ra',
-      'beneficios',
-      'taxas',
-      'monitoramento',
-    ] as const;
-    for (const modulo of modulosCustomizaveis) {
-      const pathModulo = `/dashboard/${modulo}`;
-      if (caminho.startsWith(pathModulo)) {
-        const estaNoPadrao = (ROTAS_PERMITIDAS[usuario.perfil] ?? []).some(r => r.startsWith(pathModulo));
-        if (estaNoPadrao) {
-          return permissoes[modulo] !== false;
-        } else {
-          return permissoes[modulo] === true;
-        }
-      }
-    }
-
-    return (ROTAS_PERMITIDAS[usuario.perfil] ?? []).some((r) => caminho.startsWith(r));
+    // Módulos customizáveis: mesma regra do servidor (temPermissao → regrasPermissao.ts)
+    const regra = PERMISSAO_POR_ROTA.find(([rota]) => caminho.startsWith(rota));
+    return regra ? temPermissao(regra[1]) : false;
   }
 
   if (!PERFIS_CONHECIDOS.includes(usuario.perfil)) {
@@ -140,6 +111,11 @@ const DashboardLayout: React.FC = () => {
 
   const paginaInicial = PAGINA_INICIAL_POR_PERFIL[usuario.perfil];
 
+  /** Sem acesso: volta à página inicial; se a própria página inicial foi bloqueada, mostra o aviso (evita tela em branco). */
+  const semAcesso = (rota: string) => (rota === paginaInicial
+    ? <div style={{ padding: 32, color: '#666' }}>Seu acesso a este módulo foi bloqueado em Permissões e Grupos. Fale com o administrador.</div>
+    : <Redirect to={paginaInicial} />);
+
   return (
     <IonPage>
       <IonContent className="dashboard-content" fullscreen>
@@ -148,10 +124,10 @@ const DashboardLayout: React.FC = () => {
           <main className="dashboard-main">
             <Switch>
               <Route exact path="/dashboard/empresas">
-                {podeAcessarRota('/dashboard/empresas') ? <CadastroEmpresas /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/empresas') ? <CadastroEmpresas /> : semAcesso('/dashboard/empresas')}
               </Route>
               <Route exact path="/dashboard/usuarios">
-                {podeAcessarRota('/dashboard/usuarios') ? <AdminUsuarios /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/usuarios') ? <AdminUsuarios /> : semAcesso('/dashboard/usuarios')}
               </Route>
               <Route exact path="/dashboard/usuarios/geolocalizacao">
                 {(usuario.perfil === 'administrador' || usuario.perfil === 'suporte' || podeAcessarRota('/dashboard/usuarios')) ? (
@@ -170,14 +146,14 @@ const DashboardLayout: React.FC = () => {
                 <Redirect to="/dashboard/beneficios/acompanhamento" />
               </Route>
               <Route exact path="/dashboard/beneficios/acompanhamento">
-                {podeAcessarRota('/dashboard/beneficios') ? <SuporteAdesao /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/beneficios') ? <SuporteAdesao /> : semAcesso('/dashboard/beneficios')}
               </Route>
               <Route exact path="/dashboard/executivo">
-                {podeAcessarRota('/dashboard/executivo') ? <PainelExecutivo /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/executivo') ? <PainelExecutivo /> : semAcesso('/dashboard/executivo')}
               </Route>
               <Route exact path="/dashboard/agenda">
                 {!podeAcessarRota('/dashboard/agenda') ? (
-                  <Redirect to={paginaInicial} />
+                  semAcesso('/dashboard/agenda')
                 ) : usuario.perfil === 'supervisao' ? (
                   // Visualização estilo Google Agenda: perfil Supervisão
                   <AgendaSupervisao />
@@ -189,25 +165,25 @@ const DashboardLayout: React.FC = () => {
                 )}
               </Route>
               <Route exact path="/dashboard/permissoes">
-                {podeAcessarRota('/dashboard/permissoes') ? <GerenciamentoPermissoes /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/permissoes') ? <GerenciamentoPermissoes /> : semAcesso('/dashboard/permissoes')}
               </Route>
               <Route exact path="/dashboard/parametro">
-                {podeAcessarRota('/dashboard/parametro') ? <Parametro /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/parametro') ? <Parametro /> : semAcesso('/dashboard/parametro')}
               </Route>
               <Route exact path="/dashboard/ra">
-                {podeAcessarRota('/dashboard/ra') ? <Ra /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/ra') ? <Ra /> : semAcesso('/dashboard/ra')}
               </Route>
               <Route exact path="/dashboard/esocial-fechamento">
-                {podeAcessarRota('/dashboard/esocial-fechamento') ? <ESocialFechamento /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/esocial-fechamento') ? <ESocialFechamento /> : semAcesso('/dashboard/esocial-fechamento')}
               </Route>
               <Route exact path="/dashboard/esocial-folha">
-                {podeAcessarRota('/dashboard/esocial-folha') ? <ESocialFolhaReservada /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/esocial-folha') ? <ESocialFolhaReservada /> : semAcesso('/dashboard/esocial-folha')}
               </Route>
               <Route exact path="/dashboard/taxas">
-                {podeAcessarRota('/dashboard/taxas') ? <TaxasImpostos /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/taxas') ? <TaxasImpostos /> : semAcesso('/dashboard/taxas')}
               </Route>
               <Route exact path="/dashboard/beneficios">
-                {podeAcessarRota('/dashboard/beneficios') ? <Beneficios /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/beneficios') ? <Beneficios /> : semAcesso('/dashboard/beneficios')}
               </Route>
               {/* Escalas (lançamento, pacientes/locais e histórico de substituições): submenu do Monitoramento */}
               <Route exact path="/dashboard/monitoramento/escalas">
@@ -226,10 +202,10 @@ const DashboardLayout: React.FC = () => {
                 {relatoriosPermitidos(usuario.perfil, permissoes).length ? <RelatoriosFinanceiros /> : <Redirect to={paginaInicial} />}
               </Route>
               <Route exact path="/dashboard/supervisao">
-                {podeAcessarRota('/dashboard/supervisao') ? <Supervisao /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/supervisao') ? <Supervisao /> : semAcesso('/dashboard/supervisao')}
               </Route>
               <Route exact path="/dashboard/supervisao/carteira">
-                {podeAcessarRota('/dashboard/supervisao') ? <CarteiraSupervisores /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/supervisao') ? <CarteiraSupervisores /> : semAcesso('/dashboard/supervisao')}
               </Route>
               {/* Endereços antigos (Escalas já foi submenu da Supervisão) */}
               <Route exact path="/dashboard/supervisao/escalas">
@@ -239,10 +215,10 @@ const DashboardLayout: React.FC = () => {
                 <Redirect to="/dashboard/faturamento" />
               </Route>
               <Route path="/dashboard/monitoramento">
-                {podeAcessarRota('/dashboard/monitoramento') ? <Monitoramento /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/monitoramento') ? <Monitoramento /> : semAcesso('/dashboard/monitoramento')}
               </Route>
               {/* <Route exact path="/dashboard/ocorrencias"> TODO: ativar quando módulo Ocorrências for priorizado
-                {podeAcessarRota('/dashboard/ocorrencias') ? <Ocorrencias /> : <Redirect to={paginaInicial} />}
+                {podeAcessarRota('/dashboard/ocorrencias') ? <Ocorrencias /> : semAcesso('/dashboard/ocorrencias')}
               </Route> */}
               <Route>
                 <Redirect to={paginaInicial} />

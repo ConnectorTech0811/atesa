@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { obterPermissoesEfetivas, MapaPermissoes } from '../api/gruposApi';
 import { useAuth } from './AuthContext';
+import { permitido } from './regrasPermissao';
 
 // Funcionalidades e sub-itens existentes no sistema
 export const FUNCIONALIDADES = [
@@ -117,6 +118,7 @@ export const FUNCIONALIDADES = [
       { id: 'monitoramento.editar', label: 'Editar apontamentos e registrar ajustes' },
       { id: 'monitoramento.observacoes', label: 'Inserir observações em apontamentos' },
       { id: 'monitoramento.logs', label: 'Consultar logs de auditoria' },
+      { id: 'monitoramento.jornadas', label: 'Conferência de jornadas (aba Jornadas)' },
       { id: 'monitoramento.escalas', label: 'Escalas de plantão: lançar escalas, cadastrar pacientes e conferir horas' },
       { id: 'monitoramento.faturamento', label: 'Faturamento: produtividade, processos, comissões, notas fiscais e cobranças' },
     ],
@@ -171,24 +173,8 @@ export const PermissoesProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   useEffect(() => { recarregar(); }, [recarregar]);
 
-  // Admin sempre tem tudo; demais: se não há entrada → padrão é true (permitido)
-  const temPermissao = (funcionalidade: FuncionalidadeId): boolean => {
-    if (usuario?.perfil === 'administrador') return true;
-
-    // Se for sub-item (ex: 'parametro.unidades'), verifica se o módulo pai está desabilitado
-    if (funcionalidade.includes('.')) {
-      const [moduloPai] = funcionalidade.split('.');
-      if (moduloPai in permissoes && !permissoes[moduloPai]) {
-        return false;
-      }
-    }
-
-    if (funcionalidade in permissoes) {
-      return Boolean(permissoes[funcionalidade]);
-    }
-
-    return true;
-  };
+  // Mesma regra do servidor (auth/regrasPermissao.ts ↔ backend/shared/src/permissoes.js)
+  const temPermissao = (funcionalidade: FuncionalidadeId): boolean => permitido(usuario?.perfil, permissoes, funcionalidade);
 
   return (
     <PermissoesContext.Provider value={{ permissoes, temPermissao, recarregar }}>

@@ -12,10 +12,32 @@ import {
   salvarFeedbackReuniao,
 } from '../repositories/reunioesRepository.js';
 import { obterUsuarioAutenticado, obterTipo } from '../../../shared/src/auth.js';
+import { exigirPermissao, temPermissao } from '../../../shared/src/permissoes.js';
+
 
 const STATUS_VALIDOS = ['agendada', 'realizada', 'cancelada', 'pos_venda', 'alinhamento', 'fechamento'];
 
 const router = Router();
+
+// Permissões e Grupos (2026-12-01). A visita pós-venda é agendada no Parâmetro ao vincular o supervisor,
+// por isso quem edita o Parâmetro também pode criar reunião.
+const PERFIS_EDICAO_PARAMETRO = ['administrador', 'suporte', 'parametro'];
+function podeCriarReuniao(req, res, next) {
+  if (temPermissao(req, 'agenda.criar') || (PERFIS_EDICAO_PARAMETRO.includes(obterTipo(req)) && temPermissao(req, 'parametro'))) return next();
+  return res.status(403).json({ erro: 'Seu usuário não tem permissão para agendar reuniões (Permissões e Grupos).' });
+}
+function podeAlterarStatus(req, res, next) {
+  // Só feedback (sem status): basta acessar a Agenda
+  if (!req.body?.status) {
+    if (temPermissao(req, 'agenda') || temPermissao(req, 'executivo')) return next();
+    return res.status(403).json({ erro: 'Seu usuário não tem acesso à Agenda.' });
+  }
+  const item = req.body.status === 'cancelada' ? 'agenda.cancelar' : 'agenda.status';
+  if (temPermissao(req, item)) return next();
+  return res.status(403).json({ erro: item === 'agenda.cancelar'
+    ? 'Seu usuário não tem permissão para cancelar reuniões.'
+    : 'Seu usuário não tem permissão para alterar o status de reuniões.' });
+}
 
 router.get('/reunioes', async (req, res) => {
   const usuario = obterUsuarioAutenticado(req);
@@ -55,7 +77,7 @@ router.get('/empresas/:empresaId/reunioes', async (req, res) => {
   }
 });
 
-router.post('/reunioes', async (req, res) => {
+router.post('/reunioes', podeCriarReuniao, async (req, res) => {
   const usuario = obterUsuarioAutenticado(req);
   if (!usuario) return res.status(401).json({ erro: 'Usuário não identificado.' });
 
@@ -79,7 +101,7 @@ router.post('/reunioes', async (req, res) => {
   }
 });
 
-router.put('/reunioes/:id', async (req, res) => {
+router.put('/reunioes/:id', exigirPermissao('agenda.criar', 'agenda.status'), async (req, res) => {
   const usuario = obterUsuarioAutenticado(req);
   if (!usuario) return res.status(401).json({ erro: 'Usuário não identificado.' });
 
@@ -95,7 +117,7 @@ router.put('/reunioes/:id', async (req, res) => {
   }
 });
 
-router.patch('/reunioes/:id', async (req, res) => {
+router.patch('/reunioes/:id', podeAlterarStatus, async (req, res) => {
   const { status, feedback } = req.body ?? {};
   if (!status && feedback === undefined) {
     return res.status(400).json({ erro: 'Informe o status ou feedback para atualizar.' });
@@ -119,7 +141,7 @@ router.patch('/reunioes/:id', async (req, res) => {
   }
 });
 
-router.delete('/reunioes/:id', async (req, res) => {
+router.delete('/reunioes/:id', exigirPermissao('agenda.cancelar'), async (req, res) => {
   const usuario = obterUsuarioAutenticado(req);
   if (!usuario) return res.status(401).json({ erro: 'Usuário não identificado.' });
 

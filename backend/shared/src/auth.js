@@ -1,3 +1,5 @@
+import { temPermissao } from './permissoes.js';
+
 /**
  * Utilitários de autenticação compartilhados entre todos os microsserviços.
  * Todos os cabeçalhos são injetados pelo API Gateway (injetarIdentidade).
@@ -43,25 +45,17 @@ export function criarVerificadorAcesso(perfisAutorizados, nomeModulo, moduloId) 
       return false;
     }
     const tipo = obterTipo(req);
-    if (tipo === 'administrador' || tipo === 'suporte') return usuario;
-
-    const permissoes = obterPermissoes(req);
-    // Se a permissão foi definida no grupo ou usuário
-    if (moduloId && moduloId in permissoes) {
-      if (permissoes[moduloId] === true) {
-        return usuario;
-      }
-      if (permissoes[moduloId] === false) {
-        res.status(403).json({ erro: `Acesso ao módulo ${nomeModulo} desabilitado para seu perfil.` });
-        return false;
-      }
+    if (tipo === 'administrador') return usuario;
+    // Com módulo: regra única de Permissões e Grupos (permissoes.js), igual à tela (2026-12-01).
+    // Antes o Suporte passava sempre e a lista de perfis liberava quem estava desmarcado no painel.
+    if (moduloId) {
+      if (temPermissao(req, moduloId)) return usuario;
+      res.status(403).json({ erro: `Acesso ao módulo ${nomeModulo} não liberado para seu usuário (Permissões e Grupos).` });
+      return false;
     }
-
-    if (perfisAutorizados && perfisAutorizados.length > 0) {
-      if (!tipo || !perfisAutorizados.includes(tipo)) {
-        res.status(403).json({ erro: `Acesso restrito ao módulo ${nomeModulo}.` });
-        return false;
-      }
+    if (perfisAutorizados && perfisAutorizados.length > 0 && (!tipo || !perfisAutorizados.includes(tipo))) {
+      res.status(403).json({ erro: `Acesso restrito ao módulo ${nomeModulo}.` });
+      return false;
     }
     return usuario;
   };

@@ -250,7 +250,7 @@ const STATUS_AGENDA_COR: Record<StatusAgendaParam, { bg: string; color: string; 
 const PERFIS_EDICAO_PARAMETRO = ['administrador', 'suporte', 'parametro'];
 
 const Parametro: React.FC = () => {
-  const { temPermissao: temPermissaoBase } = usePermissoes();
+  const { temPermissao: temPermissaoBase, permissoes } = usePermissoes();
   const { usuario } = useAuth();
   const somenteLeitura = !PERFIS_EDICAO_PARAMETRO.includes(usuario?.perfil ?? '');
   const temPermissao: typeof temPermissaoBase = (f) => !somenteLeitura && temPermissaoBase(f);
@@ -1582,7 +1582,7 @@ ${rodape(pi + 2)}
                       <span style={{ fontSize: 13, padding: '5px 14px', borderRadius: 20, background: cor.bg, color: cor.color, fontWeight: 700, border: `1px solid ${cor.color}33`, textAlign: 'center', display: 'block' }}>
                         {empresaSel.status}
                       </span>
-                      {temPermissao('empresas.inativar') && ['Ativo', 'Inativo', 'Suspenso'].filter((s) => s !== empresaSel.status).map((s) => (
+                      {!somenteLeitura && permissoes['empresas.inativar'] !== false && ['Ativo', 'Inativo', 'Suspenso'].filter((s) => s !== empresaSel.status).map((s) => (
                         <button key={s} className="btn-secundario" style={{ fontSize: 12, padding: '5px 12px', width: '100%', textAlign: 'center' }}
                           onClick={() => { setNovoStatus(s); setErroModal(''); setShowConfirmaStatus(true); }}>
                           {s}
@@ -2599,12 +2599,13 @@ ${rodape(pi + 2)}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4, flexWrap: 'wrap', gap: 8 }}>
             <h2 style={{ margin: 0 }}>Agenda de Operação (Montagem Assistida)</h2>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {agenda.some((i) => i.status === 'previsto') && (
+              {/* Confirmar/alternar/regerar datas da agenda da vaga: item "parametro.escalas" */}
+              {agenda.some((i) => i.status === 'previsto') && temPermissao('parametro.escalas') && (
                 <IonButton size="small" color="success" shape="round" onClick={handleConfirmarTodos}>
                   ✓ Confirmar todos previstos
                 </IonButton>
               )}
-              {vagaAgenda?.data_inicio && (
+              {vagaAgenda?.data_inicio && temPermissao('parametro.escalas') && (
                 <IonButton size="small" fill="outline" shape="round" disabled={regerandoAgenda}
                   onClick={handleRegerarAgenda}>
                   {regerandoAgenda ? 'Regerando...' : '↺ Regerar agenda'}
@@ -2671,7 +2672,7 @@ ${rodape(pi + 2)}
                         <div style={{ fontSize: 12, fontWeight: 700, color: '#2e6b32', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                           {nomeMes} ({itens.length} dias · {confirmadosMes} confirmados)
                         </div>
-                        {temPrevistos && (
+                        {temPrevistos && temPermissao('parametro.escalas') && (
                           <button
                             onClick={() => handleConfirmarMes(itens)}
                             style={{
@@ -2701,11 +2702,12 @@ ${rodape(pi + 2)}
                           return (
                             <button
                               key={item.id}
-                              title={`${cor.label}${item.observacoes ? ' — ' + item.observacoes : ''}\nClique para alternar (Próximo: ${STATUS_AGENDA_COR[proxStatus]?.label})`}
+                              title={`${cor.label}${item.observacoes ? ' — ' + item.observacoes : ''}${temPermissao('parametro.escalas') ? `\nClique para alternar (Próximo: ${STATUS_AGENDA_COR[proxStatus]?.label})` : ''}`}
                               onClick={() => handleStatusAgenda(item, proxStatus)}
+                              disabled={!temPermissao('parametro.escalas')}
                               style={{
                                 width: 52, padding: '6px 4px', borderRadius: 8, border: `1px solid ${cor.color}44`,
-                                background: cor.bg, color: cor.color, cursor: 'pointer',
+                                background: cor.bg, color: cor.color, cursor: temPermissao('parametro.escalas') ? 'pointer' : 'default',
                                 textAlign: 'center', fontSize: 12, fontWeight: 600, lineHeight: 1.3,
                               }}
                             >

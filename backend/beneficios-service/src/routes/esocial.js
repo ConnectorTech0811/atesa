@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { obterUsuarioAutenticado, obterTipo, obterPermissoes } from '../../../shared/src/auth.js';
+import { temPermissao } from '../../../shared/src/permissoes.js';
 import { podeVerInterno } from '../utils/acessoInterno.js';
 import * as repo from '../repositories/esocialRepository.js';
 import * as servico from '../esocial/servico.js';
@@ -21,17 +22,18 @@ const router = Router();
  *  - Módulo "esocial_fechamento": padrão para Faturamento; outros perfis só se liberados.
  *    O item "esocial_fechamento.reabrir" controla a reabertura (S-1298).
  *  - Módulo "esocial_folha" (área reservada: Folha S-1200/S-1210 e Lotes): só quem for liberado.
- *  - Administrador e Suporte têm acesso total.
+ *  - Administrador tem acesso total; Suporte segue as permissões.
  */
 function acessoESocial(req) {
+  // Regra única (shared/src/permissoes.js); Suporte segue as permissões como os demais (2026-12-01)
   const tipo = obterTipo(req);
   const p = obterPermissoes(req);
-  const total = tipo === 'administrador' || tipo === 'suporte';
-  const modulo = total || (tipo === 'beneficios' ? p.esocial !== false : p.esocial === true);
-  const folha = total || p.esocial_folha === true;
+  const total = tipo === 'administrador';
+  const modulo = temPermissao(req, 'esocial');
+  const folha = temPermissao(req, 'esocial_folha');
   const item = (id) => total || ((modulo || folha) && p[id] !== false);
-  const fechamento = total || (tipo === 'faturamento' ? p.esocial_fechamento !== false : p.esocial_fechamento === true);
-  const reabrir = total || (fechamento && p['esocial_fechamento.reabrir'] !== false);
+  const fechamento = temPermissao(req, 'esocial_fechamento');
+  const reabrir = temPermissao(req, 'esocial_fechamento.reabrir');
   return { modulo, item, fechamento, reabrir, folha, leitura: modulo || fechamento || folha || tipo === 'financeiro' };
 }
 

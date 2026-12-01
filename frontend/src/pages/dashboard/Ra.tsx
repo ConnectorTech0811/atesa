@@ -116,9 +116,13 @@ const Ra: React.FC = () => {
   const { showToast } = useToast();
   const { temPermissao } = usePermissoes();
   const { usuario } = useAuth();
-  const ehAdmin = usuario?.perfil === 'administrador' || temPermissao('ra.candidatos_excluir') || temPermissao('admin');
-  const podeAvaliarStatus = temPermissao('ra.candidatos_avaliar') || temPermissao('ra') || usuario?.perfil === 'ra' || usuario?.perfil === 'administrador' || usuario?.perfil === 'supervisao';
-  const podeEditarNotaAprovado = usuario?.perfil === 'administrador' || ehAdmin;
+  // Só Administrador: 'ra.candidatos_excluir' e 'admin' não existem em Permissões e Grupos e temPermissao
+  // devolve true para chave ausente, o que mostrava "Excluir permanentemente" a todos (2026-12-01)
+  const ehAdmin = usuario?.perfil === 'administrador';
+  const podeAvaliarStatus = usuario?.perfil === 'administrador' || temPermissao('ra.candidatos_avaliar');
+  // Central de notificações (alertas): mesma liberação do servidor
+  const podeVerAlertas = temPermissao('ra') || temPermissao('beneficios.alertas');
+  const podeEditarNotaAprovado = podeAvaliarStatus;
   const formCandRef = useRef<HTMLDivElement | null>(null);
   const [aba, setAba] = useState<Aba>('dashboard');
   const [erro, setErro] = useState('');
@@ -235,6 +239,7 @@ const Ra: React.FC = () => {
   const [showModalNotificacoes, setShowModalNotificacoes] = useState(false);
 
   const carregarAlertasPendentes = useCallback(async () => {
+    if (!podeVerAlertas) { setAlertasPendentes([]); return; }
     setCarregandoAlertas(true);
     try {
       const lista = await listarAlertas({ lido: 0 });
@@ -244,7 +249,7 @@ const Ra: React.FC = () => {
     } finally {
       setCarregandoAlertas(false);
     }
-  }, []);
+  }, [podeVerAlertas]);
 
   const handleMarcarAlertaLido = async (alertaId: number) => {
     try {
@@ -352,7 +357,7 @@ const Ra: React.FC = () => {
     try {
       const m = await obterMetricasRA();
       setMetricas(m);
-    } catch { setErro('Erro ao carregar métricas.'); }
+    } catch (e) { setErro(e instanceof Error && e.message ? `Erro ao carregar métricas: ${e.message}` : 'Erro ao carregar métricas.'); }
     finally { setCarregandoMetricas(false); }
   }, []);
 
@@ -373,7 +378,7 @@ const Ra: React.FC = () => {
         ? lista.filter((c) => c.alocacoes_ativas > 0)
         : lista;
       setCandidatosDash(filtrados);
-    } catch { setErro('Erro ao carregar lista.'); }
+    } catch (e) { setErro(e instanceof Error && e.message ? `Erro ao carregar lista: ${e.message}` : 'Erro ao carregar lista.'); }
     finally { setCarregandoDash(false); }
   }, [filtroDash]);
 
@@ -386,7 +391,7 @@ const Ra: React.FC = () => {
         busca: filtroCandBusca,
       });
       setCandidatos(lista);
-    } catch { setErro('Erro ao carregar candidatos.'); }
+    } catch (e) { setErro(e instanceof Error && e.message ? `Erro ao carregar candidatos: ${e.message}` : 'Erro ao carregar candidatos.'); }
     finally { setCarregandoCand(false); }
   }, [filtroCandStatus, filtroCandTipo, filtroCandBusca]);
 
@@ -412,7 +417,7 @@ const Ra: React.FC = () => {
         const atualizada = lista.find((x) => x.id === prev.id);
         return atualizada ?? lista[0] ?? null;
       });
-    } catch { setErro('Erro ao carregar vagas.'); }
+    } catch (e) { setErro(e instanceof Error && e.message ? `Erro ao carregar vagas: ${e.message}` : 'Erro ao carregar vagas.'); }
     finally { setCarregandoVagas(false); }
   }, [filtroVagaCargo, filtroVagaTomador, filtroVagaStatus]);
 
@@ -985,6 +990,7 @@ const Ra: React.FC = () => {
         </div>
 
         {/* Botão Ícone de Notificações no Canto Direito */}
+        {podeVerAlertas && (
         <button
           onClick={() => setShowModalNotificacoes(true)}
           title="Central de Notificações do RA"
@@ -1039,6 +1045,7 @@ const Ra: React.FC = () => {
             </span>
           )}
         </button>
+        )}
       </div>
 
       {erro && (

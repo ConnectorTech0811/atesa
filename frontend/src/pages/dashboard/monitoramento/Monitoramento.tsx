@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { usePermissoes } from '../../../auth/PermissoesContext';
 import './Monitoramento.css';
 import MonitoramentoDashboard from './MonitoramentoDashboard';
 import MonitoramentoCooperados from './MonitoramentoCooperados';
@@ -15,12 +16,26 @@ export type AbaMonitoramento = 'dashboard' | 'cooperados' | 'apontamentos' | 'jo
 export const Monitoramento: React.FC = () => {
   const location = useLocation<{ filtroApontamentos?: FiltroApontamentos } | undefined>();
   const filtroInicial = location.state?.filtroApontamentos;
-  const [abaAtiva, setAbaAtiva] = useState<AbaMonitoramento>(filtroInicial ? 'apontamentos' : 'dashboard');
+  const { temPermissao } = usePermissoes();
+  // Cada aba depende do seu item em Permissões e Grupos (mesma regra do servidor)
+  const abaVisivel: Record<AbaMonitoramento, boolean> = {
+    dashboard: temPermissao('monitoramento.dashboard'),
+    cooperados: temPermissao('monitoramento.cooperados'),
+    apontamentos: temPermissao('monitoramento.apontamentos'),
+    jornadas: temPermissao('monitoramento.jornadas'),
+    logs: temPermissao('monitoramento.logs'),
+  };
+  const abasVisiveis = (Object.keys(abaVisivel) as AbaMonitoramento[]).filter((a) => abaVisivel[a]);
+  const [abaEscolhida, setAbaAtiva] = useState<AbaMonitoramento | null>(
+    filtroInicial && abaVisivel.apontamentos ? 'apontamentos' : null,
+  );
+  // Sem escolha (ou aba bloqueada depois): primeira aba visível
+  const abaAtiva: AbaMonitoramento | undefined = abaEscolhida && abaVisivel[abaEscolhida] ? abaEscolhida : abasVisiveis[0];
   const [cooperadoSelecionadoId, setCooperadoSelecionadoId] = useState<number | null>(null);
 
-  const handleVisualizarCooperado = (candidatoId: number) => {
-    setCooperadoSelecionadoId(candidatoId);
-  };
+  const handleVisualizarCooperado = abaVisivel.cooperados
+    ? (candidatoId: number) => { setCooperadoSelecionadoId(candidatoId); }
+    : undefined;
 
   const handleVoltarParaCooperados = () => {
     setCooperadoSelecionadoId(null);
@@ -54,82 +69,98 @@ export const Monitoramento: React.FC = () => {
         <>
           {/* ── Menu de Abas Superior ── */}
           <div className="monitoramento-tabs-nav">
-            <button
-              type="button"
-              className={`monitoramento-tab-btn ${abaAtiva === 'dashboard' ? 'active' : ''}`}
-              onClick={() => setAbaAtiva('dashboard')}
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="7" height="9" />
-                <rect x="14" y="3" width="7" height="5" />
-                <rect x="14" y="12" width="7" height="9" />
-                <rect x="3" y="16" width="7" height="5" />
-              </svg>
-              Dashboard de Monitoramento
-            </button>
+            {abaVisivel.dashboard && (
+              <button
+                type="button"
+                className={`monitoramento-tab-btn ${abaAtiva === 'dashboard' ? 'active' : ''}`}
+                onClick={() => setAbaAtiva('dashboard')}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="7" height="9" />
+                  <rect x="14" y="3" width="7" height="5" />
+                  <rect x="14" y="12" width="7" height="9" />
+                  <rect x="3" y="16" width="7" height="5" />
+                </svg>
+                Dashboard de Monitoramento
+              </button>
+            )}
 
-            <button
-              type="button"
-              className={`monitoramento-tab-btn ${abaAtiva === 'cooperados' ? 'active' : ''}`}
-              onClick={() => setAbaAtiva('cooperados')}
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
-              Cooperados
-            </button>
+            {abaVisivel.cooperados && (
+              <button
+                type="button"
+                className={`monitoramento-tab-btn ${abaAtiva === 'cooperados' ? 'active' : ''}`}
+                onClick={() => setAbaAtiva('cooperados')}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
+                Cooperados
+              </button>
+            )}
 
-            <button
-              type="button"
-              className={`monitoramento-tab-btn ${abaAtiva === 'apontamentos' ? 'active' : ''}`}
-              onClick={() => setAbaAtiva('apontamentos')}
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M9 11l3 3L22 4" />
-                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-              </svg>
-              Apontamentos
-            </button>
+            {abaVisivel.apontamentos && (
+              <button
+                type="button"
+                className={`monitoramento-tab-btn ${abaAtiva === 'apontamentos' ? 'active' : ''}`}
+                onClick={() => setAbaAtiva('apontamentos')}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 11l3 3L22 4" />
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+                </svg>
+                Apontamentos
+              </button>
+            )}
 
-            <button
-              type="button"
-              className={`monitoramento-tab-btn ${abaAtiva === 'jornadas' ? 'active' : ''}`}
-              onClick={() => setAbaAtiva('jornadas')}
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <polyline points="12 6 12 12 16 14" />
-              </svg>
-              Jornadas
-            </button>
+            {abaVisivel.jornadas && (
+              <button
+                type="button"
+                className={`monitoramento-tab-btn ${abaAtiva === 'jornadas' ? 'active' : ''}`}
+                onClick={() => setAbaAtiva('jornadas')}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10" />
+                  <polyline points="12 6 12 12 16 14" />
+                </svg>
+                Jornadas
+              </button>
+            )}
 
-            <button
-              type="button"
-              className={`monitoramento-tab-btn ${abaAtiva === 'logs' ? 'active' : ''}`}
-              onClick={() => setAbaAtiva('logs')}
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-              </svg>
-              Logs de Auditoria
-            </button>
+            {abaVisivel.logs && (
+              <button
+                type="button"
+                className={`monitoramento-tab-btn ${abaAtiva === 'logs' ? 'active' : ''}`}
+                onClick={() => setAbaAtiva('logs')}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                </svg>
+                Logs de Auditoria
+              </button>
+            )}
           </div>
+
+          {!abaAtiva && (
+            <div style={{ padding: 32, color: '#666' }}>
+              Nenhuma aba do Monitoramento está liberada para você em Permissões e Grupos. Fale com o administrador.
+            </div>
+          )}
 
           {/* ── Conteúdo da Aba Ativa ── */}
           {abaAtiva === 'dashboard' && (
             <MonitoramentoDashboard
               onVisualizarCooperado={handleVisualizarCooperado}
-              onIrParaCooperados={() => setAbaAtiva('cooperados')}
-              onIrParaApontamentos={() => setAbaAtiva('apontamentos')}
+              onIrParaCooperados={abaVisivel.cooperados ? () => setAbaAtiva('cooperados') : undefined}
+              onIrParaApontamentos={abaVisivel.apontamentos ? () => setAbaAtiva('apontamentos') : undefined}
             />
           )}
 
           {abaAtiva === 'cooperados' && (
             <MonitoramentoCooperados
-              onVisualizarCooperado={handleVisualizarCooperado}
+              onVisualizarCooperado={setCooperadoSelecionadoId}
             />
           )}
 

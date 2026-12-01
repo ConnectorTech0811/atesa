@@ -9,6 +9,7 @@ import ModalEdicaoApontamento from './ModalEdicaoApontamento';
 import { addDias, agruparJornadas, dataDe, ehAjustado, horaDe, LinhaJornada, msDe, ROTULO_EVENTO } from './jornadaApontamentos';
 import ModalObservacaoApontamento from './ModalObservacaoApontamento';
 import ModalAlteracaoOperacao from './ModalAlteracaoOperacao';
+import { usePermissoes } from '../../../auth/PermissoesContext';
 
 export interface FiltroApontamentos {
   empresaId?: number;
@@ -33,6 +34,10 @@ function dentroDaFaixa(l: LinhaJornada, horaInicio: string, horaFim: string): bo
 
 export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCooperado, filtroInicial }) => {
   const hoje = dataLocalISO();
+  const { temPermissao } = usePermissoes();
+  // Editar horários / alterar operação e inserir observações dependem dos itens em Permissões e Grupos
+  const podeEditar = temPermissao('monitoramento.editar');
+  const podeObservar = temPermissao('monitoramento.observacoes');
   const [dataInicio, setDataInicio] = useState(filtroInicial?.dataInicio ?? hoje);
   const [dataFim, setDataFim] = useState(filtroInicial?.dataFim ?? hoje);
   const [busca, setBusca] = useState('');
@@ -131,25 +136,27 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
       ajustada ? `Ajustado por ${ap.ajustado_por_nome || 'Supervisão'}${ap.ajustado_em ? ` em ${parseDataHoraServidor(ap.ajustado_em).toLocaleString('pt-BR')}` : ''}` : 'Registro do App',
       ap.motivo_ajuste ? `Motivo: ${ap.motivo_ajuste}` : '',
       obs ? `Obs.: ${obs}` : '',
-      'Clique para editar o horário',
+      podeEditar ? 'Clique para editar o horário' : '',
     ].filter(Boolean).join('\n');
     return (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, whiteSpace: 'nowrap' }}>
-        <button type="button" onClick={() => setEdicao({ jornada: linha, focoId: ap.id })} title={dica}
+        <button type="button" onClick={() => setEdicao({ jornada: linha, focoId: ap.id })} title={dica} disabled={!podeEditar}
           style={{
             border: `1px solid ${ajustada ? '#f59e0b' : ap.status === 'divergente' ? '#fca5a5' : '#e2e8f0'}`,
             background: ajustada ? '#fffbeb' : ap.status === 'divergente' ? '#fef2f2' : '#f8fafc',
-            borderRadius: 6, padding: '2px 6px', fontWeight: 700, fontSize: 13, color: '#0f172a', cursor: 'pointer',
+            borderRadius: 6, padding: '2px 6px', fontWeight: 700, fontSize: 13, color: '#0f172a', cursor: podeEditar ? 'pointer' : 'default',
           }}>
           {horaDe(ap)}
           {outroDia && <span style={{ fontWeight: 500, fontSize: 10.5, color: '#64748b', marginLeft: 3 }}>{formatarDataBR(dataDe(ap)).slice(0, 5)}</span>}
         </button>
-        <button type="button" onClick={() => setApontamentoParaObs(ap)} title={obs ? `Observação: ${obs}` : 'Adicionar observação'}
-          style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 2, color: obs ? '#4a9e4f' : '#cbd5e1', display: 'inline-flex' }}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-          </svg>
-        </button>
+        {(podeObservar || obs) && (
+          <button type="button" onClick={() => setApontamentoParaObs(ap)} title={obs ? `Observação: ${obs}` : 'Adicionar observação'} disabled={!podeObservar}
+            style={{ border: 'none', background: 'transparent', cursor: podeObservar ? 'pointer' : 'default', padding: 2, color: obs ? '#4a9e4f' : '#cbd5e1', display: 'inline-flex' }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+        )}
       </span>
     );
   };
@@ -385,40 +392,46 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         <div style={{ display: 'inline-flex', gap: 6 }}>
-                          <button
-                            type="button"
-                            className="btn-action-edit"
-                            onClick={() => setEdicao({ jornada: l, focoId: null })}
-                            title="Editar os horários dos apontamentos desta jornada"
-                          >
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                            </svg>
-                            Editar
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-action-obs"
-                            onClick={abrirMenu}
-                            title="Escolha o apontamento da jornada para adicionar ou alterar a observação"
-                          >
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                            </svg>
-                            Obs
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-action-obs"
-                            onClick={() => setAlteracaoOperacao(ap)}
-                            title="Alterar posto / vaga do cooperado"
-                            aria-label="Alterar posto / vaga do cooperado"
-                          >
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                              <circle cx="9" cy="7" r="4" /><path d="M2 21v-1a6 6 0 0 1 6-6h2" /><polyline points="16 13 19 16 16 19" /><line x1="13" y1="16" x2="22" y2="16" />
-                            </svg>
-                          </button>
+                          {podeEditar && (
+                            <button
+                              type="button"
+                              className="btn-action-edit"
+                              onClick={() => setEdicao({ jornada: l, focoId: null })}
+                              title="Editar os horários dos apontamentos desta jornada"
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                              </svg>
+                              Editar
+                            </button>
+                          )}
+                          {podeObservar && (
+                            <button
+                              type="button"
+                              className="btn-action-obs"
+                              onClick={abrirMenu}
+                              title="Escolha o apontamento da jornada para adicionar ou alterar a observação"
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                              </svg>
+                              Obs
+                            </button>
+                          )}
+                          {podeEditar && (
+                            <button
+                              type="button"
+                              className="btn-action-obs"
+                              onClick={() => setAlteracaoOperacao(ap)}
+                              title="Alterar posto / vaga do cooperado"
+                              aria-label="Alterar posto / vaga do cooperado"
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                <circle cx="9" cy="7" r="4" /><path d="M2 21v-1a6 6 0 0 1 6-6h2" /><polyline points="16 13 19 16 16 19" /><line x1="13" y1="16" x2="22" y2="16" />
+                              </svg>
+                            </button>
+                          )}
                         </div>
                         {menuAberto && menuAcao && (<>
                           <div onClick={() => setMenuAcao(null)} style={{ position: 'fixed', inset: 0, zIndex: 999 }} />

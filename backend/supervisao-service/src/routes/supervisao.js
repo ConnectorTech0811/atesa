@@ -52,6 +52,7 @@ import {
   listarValoresCliente,
   excluirValoresCliente,
   gerarPlanilhaFaturamento,
+  listarClientesComDados,
 } from '../repositories/escalaFaturamentoRepository.js';
 import {
   listarUnidadesFaturamento,
@@ -119,8 +120,19 @@ function extrairUsuario(req) {
   return { id, nome, tipoUsuario, email: '', cpf: '', candidatoId: null };
 }
 
+// ── Permissões e Grupos nas telas do Monitoramento (2026-12-01) ─────────────
+// Antes estas rotas não tinham checagem: qualquer usuário logado lia e editava apontamentos via API.
+const LEITURA_MONITORAMENTO = ['monitoramento.apontamentos', 'monitoramento.cooperados', 'monitoramento.dashboard'];
+const exigirMonDashboard = exigirItemMonitoramento(['monitoramento.dashboard'], 'Seu usuário não tem permissão para o Dashboard de Monitoramento.');
+const exigirMonLeitura = exigirItemMonitoramento(LEITURA_MONITORAMENTO, 'Seu usuário não tem permissão para consultar o Monitoramento.');
+const exigirMonEditar = exigirItemMonitoramento(['monitoramento.editar'], 'Seu usuário não tem permissão para editar apontamentos.');
+const exigirMonObservacoes = exigirItemMonitoramento(['monitoramento.observacoes'], 'Seu usuário não tem permissão para observações em apontamentos.');
+const exigirMonVagas = exigirItemMonitoramento(['monitoramento.editar', 'monitoramento.cooperados'], 'Seu usuário não tem permissão para consultar vagas.');
+const exigirMonRelatorios = exigirItemMonitoramento(['monitoramento.apontamentos', 'monitoramento.cooperados'], 'Seu usuário não tem permissão para os relatórios da Supervisão.');
+const exigirMonLogs = exigirItemMonitoramento(['monitoramento.logs'], 'Seu usuário não tem permissão para os logs de auditoria.');
+
 // ── 1. Dashboard de Monitoramento ───────────────────────────────────────────
-router.get(['/dashboard', '/supervisao/dashboard', '/monitoramento/dashboard'], async (req, res) => {
+router.get(['/dashboard', '/supervisao/dashboard', '/monitoramento/dashboard'], exigirMonDashboard, async (req, res) => {
   try {
     const { periodo, dataInicio, dataFim, candidatoId, empresaId, status } = req.query;
     const resumo = await obterResumoDashboard({
@@ -139,7 +151,7 @@ router.get(['/dashboard', '/supervisao/dashboard', '/monitoramento/dashboard'], 
 });
 
 // ── 2. Listagem de Cooperados ───────────────────────────────────────────────
-router.get(['/cooperados', '/supervisao/cooperados', '/monitoramento/cooperados'], async (req, res) => {
+router.get(['/cooperados', '/supervisao/cooperados', '/monitoramento/cooperados'], exigirMonLeitura, async (req, res) => {
   try {
     const { busca, status, empresaId, vagaId, dataInicio, dataFim, limite, pagina } = req.query;
     const cooperados = await listarCooperadosMonitoramento({
@@ -160,7 +172,7 @@ router.get(['/cooperados', '/supervisao/cooperados', '/monitoramento/cooperados'
 });
 
 // ── 3. Detalhes de um Cooperado (Monitoramento Individual) ───────────────────
-router.get(['/cooperados/:id', '/supervisao/cooperados/:id', '/monitoramento/cooperados/:id'], async (req, res) => {
+router.get(['/cooperados/:id', '/supervisao/cooperados/:id', '/monitoramento/cooperados/:id'], exigirMonLeitura, async (req, res) => {
   try {
     const candidatoId = Number(req.params.id);
     const { dataInicio, dataFim } = req.query;
@@ -178,7 +190,7 @@ router.get(['/cooperados/:id', '/supervisao/cooperados/:id', '/monitoramento/coo
 });
 
 // ── 4. Listagem Geral de Apontamentos ───────────────────────────────────────
-router.get(['/apontamentos', '/supervisao/apontamentos', '/monitoramento/apontamentos'], async (req, res) => {
+router.get(['/apontamentos', '/supervisao/apontamentos', '/monitoramento/apontamentos'], exigirMonLeitura, async (req, res) => {
   try {
     const { busca, candidatoId, empresaId, vagaId, tipoEvento, status, apenasAjustados, dataInicio, dataFim, horaInicio, horaFim, limite, pagina } = req.query;
     const apontamentos = await listarTodosApontamentos({
@@ -203,7 +215,7 @@ router.get(['/apontamentos', '/supervisao/apontamentos', '/monitoramento/apontam
   }
 });
 
-router.get(['/clientes-apontamentos', '/supervisao/clientes-apontamentos', '/monitoramento/clientes-apontamentos'], async (_req, res) => {
+router.get(['/clientes-apontamentos', '/supervisao/clientes-apontamentos', '/monitoramento/clientes-apontamentos'], exigirMonLeitura, async (_req, res) => {
   try {
     res.json(await listarClientesApontamentos());
   } catch (err) {
@@ -213,7 +225,7 @@ router.get(['/clientes-apontamentos', '/supervisao/clientes-apontamentos', '/mon
 });
 
 // ── 5. Buscar Apontamento por ID ────────────────────────────────────────────
-router.get(['/apontamentos/:id', '/supervisao/apontamentos/:id', '/monitoramento/apontamentos/:id'], async (req, res) => {
+router.get(['/apontamentos/:id', '/supervisao/apontamentos/:id', '/monitoramento/apontamentos/:id'], exigirMonLeitura, async (req, res) => {
   try {
     const id = Number(req.params.id);
     const apontamento = await obterApontamentoPorId(id);
@@ -228,7 +240,7 @@ router.get(['/apontamentos/:id', '/supervisao/apontamentos/:id', '/monitoramento
 });
 
 // ── 6. Edição de Apontamento (Ajuste pela Supervisão) ────────────────────────
-router.put(['/apontamentos/:id', '/supervisao/apontamentos/:id', '/monitoramento/apontamentos/:id'], async (req, res) => {
+router.put(['/apontamentos/:id', '/supervisao/apontamentos/:id', '/monitoramento/apontamentos/:id'], exigirMonEditar, async (req, res) => {
   try {
     const id = Number(req.params.id);
     const usuarioLogado = extrairUsuario(req);
@@ -256,7 +268,7 @@ router.put(['/apontamentos/:id', '/supervisao/apontamentos/:id', '/monitoramento
 });
 
 // ── 6b. Lançamento de batida ausente (Ajuste pela Supervisão) ────────────────
-router.post(['/apontamentos', '/supervisao/apontamentos', '/monitoramento/apontamentos'], async (req, res) => {
+router.post(['/apontamentos', '/supervisao/apontamentos', '/monitoramento/apontamentos'], exigirMonEditar, async (req, res) => {
   try {
     const usuarioLogado = extrairUsuario(req);
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || null;
@@ -274,7 +286,7 @@ router.post(['/apontamentos', '/supervisao/apontamentos', '/monitoramento/aponta
 });
 
 // ── 7a. Histórico de Observações do Apontamento ──────────────────────────────
-router.get(['/apontamentos/:id/observacoes', '/supervisao/apontamentos/:id/observacoes', '/monitoramento/apontamentos/:id/observacoes'], async (req, res) => {
+router.get(['/apontamentos/:id/observacoes', '/supervisao/apontamentos/:id/observacoes', '/monitoramento/apontamentos/:id/observacoes'], exigirMonLeitura, async (req, res) => {
   try {
     res.json(await listarObservacoesApontamento(Number(req.params.id)));
   } catch (err) {
@@ -284,7 +296,7 @@ router.get(['/apontamentos/:id/observacoes', '/supervisao/apontamentos/:id/obser
 });
 
 // Somente o Administrador exclui observações (exclusão lógica, registrada na auditoria)
-router.delete(['/apontamentos/:id/observacoes/:obsId', '/supervisao/apontamentos/:id/observacoes/:obsId', '/monitoramento/apontamentos/:id/observacoes/:obsId'], async (req, res) => {
+router.delete(['/apontamentos/:id/observacoes/:obsId', '/supervisao/apontamentos/:id/observacoes/:obsId', '/monitoramento/apontamentos/:id/observacoes/:obsId'], exigirMonObservacoes, async (req, res) => {
   if (!obterUsuarioAutenticado(req)) return res.status(401).json({ erro: 'Usuário não identificado.' });
   if (obterTipo(req) !== 'administrador') return res.status(403).json({ erro: 'Somente o Administrador pode excluir observações.' });
   try {
@@ -298,7 +310,7 @@ router.delete(['/apontamentos/:id/observacoes/:obsId', '/supervisao/apontamentos
 });
 
 // ── 7. Inserir Observação em Apontamento ─────────────────────────────────────
-router.post(['/apontamentos/:id/observacao', '/supervisao/apontamentos/:id/observacao', '/monitoramento/apontamentos/:id/observacao'], async (req, res) => {
+router.post(['/apontamentos/:id/observacao', '/supervisao/apontamentos/:id/observacao', '/monitoramento/apontamentos/:id/observacao'], exigirMonObservacoes, async (req, res) => {
   try {
     const id = Number(req.params.id);
     const usuarioLogado = extrairUsuario(req);
@@ -325,7 +337,7 @@ router.post(['/apontamentos/:id/observacao', '/supervisao/apontamentos/:id/obser
 });
 
 // ── 8. Horas Complementares & Bonificações ──────────────────────────────────
-router.post(['/cooperados/:id/complementos', '/supervisao/cooperados/:id/complementos', '/monitoramento/cooperados/:id/complementos'], async (req, res) => {
+router.post(['/cooperados/:id/complementos', '/supervisao/cooperados/:id/complementos', '/monitoramento/cooperados/:id/complementos'], exigirMonEditar, async (req, res) => {
   try {
     const candidatoId = Number(req.params.id);
     const usuarioLogado = extrairUsuario(req);
@@ -339,7 +351,7 @@ router.post(['/cooperados/:id/complementos', '/supervisao/cooperados/:id/complem
   }
 });
 
-router.delete(['/complementos/:id', '/supervisao/complementos/:id', '/monitoramento/complementos/:id'], async (req, res) => {
+router.delete(['/complementos/:id', '/supervisao/complementos/:id', '/monitoramento/complementos/:id'], exigirMonEditar, async (req, res) => {
   try {
     const id = Number(req.params.id);
     const usuarioLogado = extrairUsuario(req);
@@ -355,7 +367,7 @@ router.delete(['/complementos/:id', '/supervisao/complementos/:id', '/monitorame
 });
 
 // ── 9. Alteração de Operação Vigente (Vagas, Turno, Atividade) ───────────────
-router.get(['/vagas-disponiveis', '/supervisao/vagas-disponiveis', '/monitoramento/vagas-disponiveis'], async (_req, res) => {
+router.get(['/vagas-disponiveis', '/supervisao/vagas-disponiveis', '/monitoramento/vagas-disponiveis'], exigirMonVagas, async (_req, res) => {
   try {
     const vagas = await listarVagasDisponiveis();
     res.json(vagas);
@@ -365,7 +377,7 @@ router.get(['/vagas-disponiveis', '/supervisao/vagas-disponiveis', '/monitoramen
   }
 });
 
-router.post(['/cooperados/:id/alterar-operacao', '/supervisao/cooperados/:id/alterar-operacao', '/monitoramento/cooperados/:id/alterar-operacao'], async (req, res) => {
+router.post(['/cooperados/:id/alterar-operacao', '/supervisao/cooperados/:id/alterar-operacao', '/monitoramento/cooperados/:id/alterar-operacao'], exigirMonEditar, async (req, res) => {
   try {
     const candidatoId = Number(req.params.id);
     const usuarioLogado = extrairUsuario(req);
@@ -380,7 +392,7 @@ router.post(['/cooperados/:id/alterar-operacao', '/supervisao/cooperados/:id/alt
 });
 
 // ── 10. Reset de Senha do Cooperado ──────────────────────────────────────────
-router.post(['/cooperados/:id/solicitar-reset-senha', '/supervisao/cooperados/:id/solicitar-reset-senha', '/monitoramento/cooperados/:id/solicitar-reset-senha'], async (req, res) => {
+router.post(['/cooperados/:id/solicitar-reset-senha', '/supervisao/cooperados/:id/solicitar-reset-senha', '/monitoramento/cooperados/:id/solicitar-reset-senha'], exigirMonEditar, async (req, res) => {
   try {
     const candidatoId = Number(req.params.id);
     const usuarioLogado = extrairUsuario(req);
@@ -405,7 +417,7 @@ router.post(['/cooperados/confirmar-reset-senha', '/supervisao/cooperados/confir
 });
 
 // ── 11. Relatórios Avançados ────────────────────────────────────────────────
-router.get(['/relatorios/individual/:id', '/supervisao/relatorios/individual/:id', '/monitoramento/relatorios/individual/:id'], async (req, res) => {
+router.get(['/relatorios/individual/:id', '/supervisao/relatorios/individual/:id', '/monitoramento/relatorios/individual/:id'], exigirMonRelatorios, async (req, res) => {
   try {
     const candidatoId = Number(req.params.id);
     const { dataInicio, dataFim } = req.query;
@@ -417,7 +429,7 @@ router.get(['/relatorios/individual/:id', '/supervisao/relatorios/individual/:id
   }
 });
 
-router.get(['/relatorios/por-vaga', '/supervisao/relatorios/por-vaga', '/monitoramento/relatorios/por-vaga'], async (req, res) => {
+router.get(['/relatorios/por-vaga', '/supervisao/relatorios/por-vaga', '/monitoramento/relatorios/por-vaga'], exigirMonRelatorios, async (req, res) => {
   try {
     const { vagaId, empresaId, dataInicio, dataFim } = req.query;
     const relatorio = await gerarRelatorioPorVaga({ vagaId, empresaId, dataInicio, dataFim });
@@ -428,7 +440,7 @@ router.get(['/relatorios/por-vaga', '/supervisao/relatorios/por-vaga', '/monitor
   }
 });
 
-router.get(['/relatorios/geral', '/supervisao/relatorios/geral', '/monitoramento/relatorios/geral'], async (req, res) => {
+router.get(['/relatorios/geral', '/supervisao/relatorios/geral', '/monitoramento/relatorios/geral'], exigirMonRelatorios, async (req, res) => {
   try {
     const { empresaId, vagaId, dataInicio, dataFim } = req.query;
     const relatorio = await gerarRelatorioGeralSupervisao({ empresaId, vagaId, dataInicio, dataFim });
@@ -440,7 +452,7 @@ router.get(['/relatorios/geral', '/supervisao/relatorios/geral', '/monitoramento
 });
 
 // ── 12. Logs de Auditoria (Somente Leitura) ──────────────────────────────────
-router.get(['/logs', '/supervisao/logs', '/monitoramento/logs', '/auditoria', '/supervisao/auditoria', '/monitoramento/auditoria'], async (req, res) => {
+router.get(['/logs', '/supervisao/logs', '/monitoramento/logs', '/auditoria', '/supervisao/auditoria', '/monitoramento/auditoria'], exigirMonLogs, async (req, res) => {
   try {
     const { busca, candidatoId, usuarioId, acao, dataInicio, dataFim, limite, pagina } = req.query;
     const logs = await listarLogsAuditoria({
@@ -639,6 +651,11 @@ router.delete(p3('/faturamento/valores-cliente'), exigirFaturamento, async (req,
   catch (err) { responderErro(res, err, 'Erro ao excluir valores do cliente.'); }
 });
 
+router.get(p3('/faturamento/clientes-com-dados'), exigirFaturamento, async (req, res) => {
+  try { res.json(await listarClientesComDados(req.query)); }
+  catch (err) { responderErro(res, err, 'Erro ao verificar os clientes com dados na competência.'); }
+});
+
 router.get(p3('/faturamento/planilha'), exigirFaturamento, async (req, res) => {
   try { res.json(await gerarPlanilhaFaturamento(req.query)); }
   catch (err) { responderErro(res, err, 'Erro ao gerar planilha de faturamento.'); }
@@ -679,7 +696,7 @@ const exigirRegrasConsulta = exigirItemMonitoramento(
   'Seu usuário não tem permissão para ver as regras de apuração.'
 );
 const exigirRegrasEdicao = exigirItemMonitoramento(
-  ['monitoramento.apontamentos'],
+  ['monitoramento.editar'],
   'Somente a Supervisão pode alterar as regras de apuração do cliente.'
 );
 const pRegras = (sub = '') => [...p3(`/regras-apuracao${sub}`), ...p3(`/faturamento/regras-apuracao${sub}`)];

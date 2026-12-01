@@ -258,7 +258,20 @@ export interface ValorClienteSalvo {
   atualizado_em: string;
 }
 
+/** O que entrou na conta de uma linha da planilha (jornada do App ou plantão realizado da escala). */
+export interface DetalheLinhaFaturamento {
+  data: string;
+  origem: 'app' | 'escala_realizada';
+  inicio: string | null;
+  fim: string | null;
+  fim_data: string | null;
+  minutos: number;
+  turno: 'diurno' | 'noturno' | string;
+  com_escala: boolean;
+}
+
 export interface LinhaFaturamento {
+  detalhe?: DetalheLinhaFaturamento[];
   alocacao_id: number | null;
   /** 'escala': cooperado sem alocação ativa no cliente, com plantões na escala dele (ex.: cobertura). */
   origem?: 'alocacao' | 'escala' | 'valores_cliente';
@@ -480,6 +493,19 @@ export function listarClientesComRegraApuracao(): Promise<ClienteComRegra[]> {
 
 export function listarHistoricoRegraApuracao(empresaId: number): Promise<HistoricoRegraApuracao[]> {
   return apiGet<HistoricoRegraApuracao[]>(`/supervisao/regras-apuracao/historico${buildQuery({ empresaId })}`);
+}
+
+/** Por cliente: jornadas apontadas no App, plantões na escala e cooperados alocados na competência. */
+export interface ClienteComDados {
+  empresa_id: number;
+  jornadas: number;
+  plantoes: number;
+  cooperados_alocados: number;
+  tem_dados: boolean;
+}
+
+export function listarClientesComDados(competencia: string): Promise<ClienteComDados[]> {
+  return apiGet<ClienteComDados[]>(`/supervisao/faturamento/clientes-com-dados${buildQuery({ competencia })}`);
 }
 
 export function gerarPlanilhaFaturamento(filtros: { empresaId: number; competencia: string }): Promise<PlanilhaFaturamento> {

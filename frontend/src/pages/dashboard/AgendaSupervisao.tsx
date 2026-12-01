@@ -134,6 +134,12 @@ const DIAS_SEMANA_ABREV = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
 const AgendaSupervisao: React.FC = () => {
   const { usuario } = useAuth();
   const { temPermissao } = usePermissoes();
+  // Agendar/editar → agenda.criar; excluir → agenda.cancelar; status → agenda.status (mesma regra do servidor)
+  const podeCriar = temPermissao('agenda.criar');
+  const podeCancelar = temPermissao('agenda.cancelar');
+  const podeStatus = temPermissao('agenda.status');
+  // "Cancelada" equivale a cancelar a reunião: exige também agenda.cancelar
+  const statusPermitidos = (Object.keys(ROTULO_STATUS_REUNIAO) as StatusReuniao[]).filter((st) => st !== 'cancelada' || podeCancelar);
 
   // Estados principais
   const [dataAtual, setDataAtual] = useState(new Date());
@@ -414,6 +420,7 @@ const AgendaSupervisao: React.FC = () => {
 
   // Ações do formulário de criação/edição
   const abrirCriacaoData = (dataIso?: string) => {
+    if (!podeCriar) return;
     const dataFinal = dataIso || new Date().toISOString().slice(0, 10);
     setForm({
       empresaId: empresas[0]?.id ? String(empresas[0].id) : '',
@@ -431,6 +438,7 @@ const AgendaSupervisao: React.FC = () => {
   };
 
   const abrirEdicaoReuniao = (r: Reuniao) => {
+    if (!podeCriar) return;
     const dataStr = r.data_hora ? r.data_hora.slice(0, 10) : '';
     const horaStr = r.data_hora ? r.data_hora.slice(11, 16) : '09:00';
     setForm({
@@ -629,16 +637,18 @@ const AgendaSupervisao: React.FC = () => {
 
         <div className="gcal-toolbar-right">
           {/* Botão + Criar do Google Calendar */}
-          <button className="gcal-create-pill-btn" onClick={() => abrirCriacaoData()}>
-            <svg className="gcal-create-plus-icon" viewBox="0 0 36 36">
-              <path fill="#4285F4" d="M16 16v14h4V20z" />
-              <path fill="#34A853" d="M30 16H20l-4 4h14z" />
-              <path fill="#FBBC05" d="M6 16h10l4-4H6z" />
-              <path fill="#EA4335" d="M20 16V6h-4v10z" />
-              <path fill="none" d="M0 0h36v36H0z" />
-            </svg>
-            <span>Criar</span>
-          </button>
+          {podeCriar && (
+            <button className="gcal-create-pill-btn" onClick={() => abrirCriacaoData()}>
+              <svg className="gcal-create-plus-icon" viewBox="0 0 36 36">
+                <path fill="#4285F4" d="M16 16v14h4V20z" />
+                <path fill="#34A853" d="M30 16H20l-4 4h14z" />
+                <path fill="#FBBC05" d="M6 16h10l4-4H6z" />
+                <path fill="#EA4335" d="M20 16V6h-4v10z" />
+                <path fill="none" d="M0 0h36v36H0z" />
+              </svg>
+              <span>Criar</span>
+            </button>
+          )}
 
           {/* Seletor de Visualização Dropdown */}
           <div style={{ position: 'relative' }} ref={dropdownRef}>
@@ -1329,9 +1339,10 @@ const AgendaSupervisao: React.FC = () => {
                   <label>Status</label>
                   <select
                     value={form.status}
+                    disabled={!podeStatus}
                     onChange={(e) => setForm(p => ({ ...p, status: e.target.value as StatusReuniao }))}
                   >
-                    {Object.entries(ROTULO_STATUS_REUNIAO).map(([k, label]) => (
+                    {Object.entries(ROTULO_STATUS_REUNIAO).filter(([k]) => k !== 'cancelada' || podeCancelar || form.status === 'cancelada').map(([k, label]) => (
                       <option key={k} value={k}>{label}</option>
                     ))}
                   </select>
@@ -1350,7 +1361,7 @@ const AgendaSupervisao: React.FC = () => {
             </div>
 
             <div className="gcal-modal-footer">
-              {editandoReuniao && reuniaoSelecionada && (
+              {editandoReuniao && reuniaoSelecionada && podeCancelar && (
                 <button
                   className="gcal-btn-delete"
                   onClick={() => handleExcluir(reuniaoSelecionada.id)}
@@ -1388,20 +1399,24 @@ const AgendaSupervisao: React.FC = () => {
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  onClick={() => abrirEdicaoReuniao(reuniaoSelecionada)}
-                  style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#1a73e8', padding: 4 }}
-                  title="Editar"
-                >
-                  <IconEdit size={16} />
-                </button>
-                <button
-                  onClick={() => handleExcluir(reuniaoSelecionada.id)}
-                  style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#d93025', padding: 4 }}
-                  title="Excluir"
-                >
-                  <IconTrash size={16} />
-                </button>
+                {podeCriar && (
+                  <button
+                    onClick={() => abrirEdicaoReuniao(reuniaoSelecionada)}
+                    style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#1a73e8', padding: 4 }}
+                    title="Editar"
+                  >
+                    <IconEdit size={16} />
+                  </button>
+                )}
+                {podeCancelar && (
+                  <button
+                    onClick={() => handleExcluir(reuniaoSelecionada.id)}
+                    style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#d93025', padding: 4 }}
+                    title="Excluir"
+                  >
+                    <IconTrash size={16} />
+                  </button>
+                )}
                 <button
                   onClick={() => setReuniaoSelecionada(null)}
                   style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 18, color: '#5f6368', padding: 4 }}
@@ -1459,13 +1474,15 @@ const AgendaSupervisao: React.FC = () => {
               {/* Ações de status rápido */}
               <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid #dadce0', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: '#5f6368', width: '100%' }}>Alterar Status:</span>
-                {(Object.keys(ROTULO_STATUS_REUNIAO) as StatusReuniao[]).map((st) => {
+                {statusPermitidos.map((st) => {
                   const ativo = reuniaoSelecionada.status === st;
                   const cor = STATUS_COR_REUNIAO[st];
                   return (
                     <button
                       key={st}
                       onClick={() => handleStatusChange(reuniaoSelecionada.id, st)}
+                      disabled={!podeStatus}
+                      title={podeStatus ? undefined : 'Sem permissão para alterar o status em Permissões e Grupos'}
                       style={{
                         padding: '4px 10px',
                         borderRadius: 14,
@@ -1474,7 +1491,7 @@ const AgendaSupervisao: React.FC = () => {
                         border: `1px solid ${cor?.color || '#dadce0'}`,
                         background: ativo ? cor?.bg : '#ffffff',
                         color: cor?.color || '#3c4043',
-                        cursor: 'pointer',
+                        cursor: podeStatus ? 'pointer' : 'not-allowed',
                       }}
                     >
                       {ROTULO_STATUS_REUNIAO[st]}
@@ -1488,9 +1505,11 @@ const AgendaSupervisao: React.FC = () => {
               <button className="gcal-btn-cancel" onClick={() => setReuniaoSelecionada(null)}>
                 Fechar
               </button>
-              <button className="gcal-btn-save" onClick={() => abrirEdicaoReuniao(reuniaoSelecionada)}>
-                Editar
-              </button>
+              {podeCriar && (
+                <button className="gcal-btn-save" onClick={() => abrirEdicaoReuniao(reuniaoSelecionada)}>
+                  Editar
+                </button>
+              )}
             </div>
           </div>
         </div>

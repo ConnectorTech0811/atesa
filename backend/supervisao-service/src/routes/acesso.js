@@ -1,4 +1,5 @@
-import { obterUsuarioAutenticado, obterTipo, obterPermissoes } from '../../../shared/src/auth.js';
+import { obterUsuarioAutenticado, obterTipo } from '../../../shared/src/auth.js';
+import { temPermissao } from '../../../shared/src/permissoes.js';
 
 /**
  * Acesso a Escalas e Faturamento (mesma regra do frontend em DashboardLayout.tsx, Sidebar.tsx
@@ -10,36 +11,22 @@ import { obterUsuarioAutenticado, obterTipo, obterPermissoes } from '../../../sh
  *  - Administrador e Suporte têm acesso total.
  */
 export function podeAcessarItemMonitoramento(req, item) {
+  // Regra única (shared/src/permissoes.js): Supervisão tem o módulo por padrão, Faturamento o item
+  // "monitoramento.faturamento" e Escalista só "monitoramento.escalas". Suporte segue as permissões.
   const tipo = obterTipo(req);
-  if (tipo === 'administrador' || tipo === 'suporte') return true;
-  const p = obterPermissoes(req);
-  if (tipo === 'faturamento' && item === 'monitoramento.faturamento') return p[item] !== false;
-  // Escalista: somente Escalas, liberadas por padrão e sem depender do módulo Monitoramento
-  if (tipo === 'escalista') return item === 'monitoramento.escalas' && p[item] !== false;
-  const modulo = tipo === 'supervisao' ? p.monitoramento !== false : p.monitoramento === true;
-  return modulo && p[item] !== false;
+  if (tipo === 'escalista' && item !== 'monitoramento.escalas') return false;
+  return temPermissao(req, item);
 }
 
 /**
- * Acesso ao módulo Financeiro (mesma regra do frontend em auth/acessoFinanceiro.ts):
- *  - Perfil Financeiro: liberado por padrão; itens podem ser bloqueados individualmente.
- *  - Demais perfis: só se o módulo "financeiro" for liberado em Permissões e Grupos.
- *  - Administrador e Suporte têm acesso total, exceto aos itens restritos (ITENS_FINANCEIRO_RESTRITOS),
- *    que exigem concessão explícita para qualquer perfil diferente de Administrador.
+ * Acesso ao módulo Financeiro (mesma regra do frontend em auth/acessoFinanceiro.ts).
+ * Itens restritos (ITENS_FINANCEIRO_RESTRITOS) exigem concessão explícita e o módulo.
  */
 export function podeAcessarItemFinanceiro(req, item) {
   const tipo = obterTipo(req);
   if (tipo === 'escalista') return false; // perfil restrito às Escalas
-  const p = obterPermissoes(req);
-  // Itens restritos (ex.: liberar pagamento por exceção): só Administrador ou concessão explícita
-  if (ITENS_FINANCEIRO_RESTRITOS.includes(item)) {
-    if (tipo === 'administrador') return true;
-    const modulo = tipo === 'financeiro' ? p.financeiro !== false : p.financeiro === true;
-    return modulo && p[item] === true;
-  }
-  if (tipo === 'administrador' || tipo === 'suporte') return true;
-  const modulo = tipo === 'financeiro' ? p.financeiro !== false : p.financeiro === true;
-  return modulo && p[item] !== false;
+  if (ITENS_FINANCEIRO_RESTRITOS.includes(item)) return temPermissao(req, item) && temPermissao(req, 'financeiro');
+  return temPermissao(req, item);
 }
 
 /** Itens do Financeiro que não vêm liberados por padrão para nenhum perfil além do Administrador. */

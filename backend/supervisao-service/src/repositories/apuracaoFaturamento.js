@@ -8,6 +8,9 @@ import {
 
 const iso = (d) => (d ? String(d).slice(0, 10) : null);
 const fmtDataBR = (d) => String(d).split('-').reverse().join('/');
+// Minutos absolutos (paraMinutos) → 'HH:MM' e 'AAAA-MM-DD' para o detalhamento
+const fmtHora = (m) => (m === null || m === undefined ? null : `${String(Math.floor((((m % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String((((m % 1440) + 1440) % 1440) % 60).padStart(2, '0')}`);
+const dataDeMin = (m) => (m === null || m === undefined ? null : new Date(Math.floor(m / 1440) * 86400000).toISOString().slice(0, 10));
 
 /** Tipos que bloqueiam a conferência (viram divergência no processo). Os demais são avisos. */
 export const TIPOS_INCONSISTENCIA = {
@@ -50,6 +53,8 @@ function novoResumo() {
     minutos_extra: 0, minutos_falta: 0, minutos_noturnos: 0, minutos_ad_noturno: 0,
     minutos_extra_manual: 0, minutos_ad_noturno_manual: 0, bonificacao_sistema: 0,
     dias: new Set(), pl_diurno: 0, pl_noturno: 0, jornadas: 0,
+    // O que entrou na conta, para conferência na planilha (2026-12-01)
+    detalhes: [],
     inconsistencias: [], avisos: [],
   };
 }
@@ -200,6 +205,7 @@ export function apurarAlocacoes({ alocacoes, todasAlocacoes, apontamentos, escal
       r.minutos_ad_noturno += ap.ad_noturno;
       r.dias.add(j.data);
       if (turnoDoMinuto(j.inicio) === 'diurno') r.pl_diurno++; else r.pl_noturno++;
+      r.detalhes.push({ data: j.data, origem: 'app', inicio: fmtHora(j.inicio), fim: fmtHora(j.fim), fim_data: dataDeMin(j.fim), minutos: ap.trabalhado, turno: turnoDoMinuto(j.inicio), com_escala: !!esc });
       if (ap.extra > 0) extraAuto.add(j.data);
       for (const av of ap.avisos) r.avisos.push({ ...av, data: j.data });
       if (!esc && escs.length) {
@@ -219,6 +225,7 @@ export function apurarAlocacoes({ alocacoes, todasAlocacoes, apontamentos, escal
         r.dias.add(data);
         const ini = paraMinutos(`${data} ${String(e.hora_inicio).slice(0, 5)}`);
         if (turnoDoMinuto(ini) === 'diurno') r.pl_diurno++; else r.pl_noturno++;
+        r.detalhes.push({ data, origem: 'escala_realizada', inicio: String(e.hora_inicio).slice(0, 5), fim: null, fim_data: null, minutos: liquido, turno: turnoDoMinuto(ini), com_escala: true });
         r.avisos.push({ tipo: 'realizada_sem_apontamento', data, descricao: `Plantão de ${fmtDataBR(data)} marcado como realizado na escala, sem batida no App.` });
       } else {
         if (reg.extras_automaticos && reg.plantao_sem_batida_gera_falta) r.minutos_falta += liquido;

@@ -23,6 +23,7 @@ import {
 } from '../repositories/parametroRepository.js';
 import { buscarEmpresaCompletaPorId, buscarCondicoesPropostaPorEmpresa } from '../repositories/empresasRepository.js';
 import { criarVerificadorAcesso, obterUsuarioAutenticado, obterTipo, obterPermissoes } from '../../../shared/src/auth.js';
+import { temPermissao } from '../../../shared/src/permissoes.js';
 
 const router = Router();
 
@@ -36,13 +37,20 @@ const verificarAcesso = criarVerificadorAcesso(
 // Demais perfis: somente visualização dos PDFs (consolidado/individual) de clientes ATIVOS.
 const PERFIS_EDICAO = ['administrador', 'suporte', 'parametro'];
 
-function verificarEdicao(req, res) {
+function verificarEdicao(req, res, item) {
   const tipo = obterTipo(req);
   if (obterUsuarioAutenticado(req) && !PERFIS_EDICAO.includes(tipo)) {
     res.status(403).json({ erro: 'Somente o perfil Parâmetro pode alterar ou consultar estes dados. Seu acesso é apenas de visualização dos PDFs.' });
     return false;
   }
-  return verificarAcesso(req, res);
+  const usuario = verificarAcesso(req, res);
+  if (!usuario) return false;
+  // Item de Permissões e Grupos da ação (2026-12-01)
+  if (item && !temPermissao(req, item)) {
+    res.status(403).json({ erro: 'Seu usuário não tem permissão para esta ação (Permissões e Grupos).' });
+    return false;
+  }
+  return usuario;
 }
 
 /** Retorna { usuario, completo } ou responde 401/403. */
@@ -98,8 +106,12 @@ router.get('/parametro/empresas/:id', async (req, res) => {
 });
 
 router.patch('/parametro/empresas/:id/status', async (req, res) => {
-  const usuario = verificarEdicao(req, res);
+  const usuario = verificarEdicao(req, res, 'parametro');
   if (!usuario) return;
+  // Status do cliente: quem edita o Parâmetro, salvo se "Inativar empresas" estiver desmarcado
+  if (obterTipo(req) !== 'administrador' && obterPermissoes(req)['empresas.inativar'] === false) {
+    return res.status(403).json({ erro: 'Seu usuário não tem permissão para alterar o status do cliente.' });
+  }
   const { status } = req.body ?? {};
   if (!status) return res.status(400).json({ erro: 'Informe o status.' });
   try {
@@ -166,7 +178,7 @@ router.get('/parametro/empresas/:id/log', async (req, res) => {
 // ── Unidades ─────────────────────────────────────────────────────────────────
 
 router.post('/parametro/empresas/:id/unidades', async (req, res) => {
-  const usuario = verificarEdicao(req, res);
+  const usuario = verificarEdicao(req, res, 'parametro.unidades');
   if (!usuario) return;
   const { nomeUnidade, ...dados } = req.body ?? {};
   if (!nomeUnidade) return res.status(400).json({ erro: 'Nome da unidade é obrigatório.' });
@@ -180,7 +192,7 @@ router.post('/parametro/empresas/:id/unidades', async (req, res) => {
 });
 
 router.put('/parametro/unidades/:id', async (req, res) => {
-  const usuario = verificarEdicao(req, res);
+  const usuario = verificarEdicao(req, res, 'parametro.unidades');
   if (!usuario) return;
   const { nomeUnidade, empresaId, ...dados } = req.body ?? {};
   if (!nomeUnidade || !empresaId) return res.status(400).json({ erro: 'Campos obrigatórios ausentes.' });
@@ -194,7 +206,7 @@ router.put('/parametro/unidades/:id', async (req, res) => {
 });
 
 router.patch('/parametro/unidades/:id/ativacao', async (req, res) => {
-  const usuario = verificarEdicao(req, res);
+  const usuario = verificarEdicao(req, res, 'parametro.unidades');
   if (!usuario) return;
   const { ativa, empresaId } = req.body ?? {};
   if (typeof ativa !== 'boolean' || !empresaId) return res.status(400).json({ erro: 'Campos obrigatórios ausentes.' });
@@ -210,7 +222,7 @@ router.patch('/parametro/unidades/:id/ativacao', async (req, res) => {
 // ── Vagas ─────────────────────────────────────────────────────────────────────
 
 router.post('/parametro/unidades/:id/vagas', async (req, res) => {
-  const usuario = verificarEdicao(req, res);
+  const usuario = verificarEdicao(req, res, 'parametro.vagas');
   if (!usuario) return;
   const { empresaId, ...dados } = req.body ?? {};
   if (!dados.cargo || !empresaId) return res.status(400).json({ erro: 'Cargo e empresaId são obrigatórios.' });
@@ -224,7 +236,7 @@ router.post('/parametro/unidades/:id/vagas', async (req, res) => {
 });
 
 router.put('/parametro/vagas/:id', async (req, res) => {
-  const usuario = verificarEdicao(req, res);
+  const usuario = verificarEdicao(req, res, 'parametro.vagas');
   if (!usuario) return;
   const { empresaId, unidadeId, ...dados } = req.body ?? {};
   if (!dados.cargo || !empresaId || !unidadeId) return res.status(400).json({ erro: 'Campos obrigatórios ausentes.' });
@@ -238,7 +250,7 @@ router.put('/parametro/vagas/:id', async (req, res) => {
 });
 
 router.post('/parametro/vagas/:id/incremento', async (req, res) => {
-  const usuario = verificarEdicao(req, res);
+  const usuario = verificarEdicao(req, res, 'parametro.vagas');
   if (!usuario) return;
   const { empresaId, unidadeId, delta, motivo, dataIncremento } = req.body ?? {};
   if (!empresaId || !unidadeId || delta === undefined || !dataIncremento) {
@@ -266,7 +278,7 @@ router.get('/parametro/vagas/:id/incrementos', async (req, res) => {
 });
 
 router.patch('/parametro/vagas/:id/ativacao', async (req, res) => {
-  const usuario = verificarEdicao(req, res);
+  const usuario = verificarEdicao(req, res, 'parametro.vagas');
   if (!usuario) return;
   const { ativa, empresaId, unidadeId } = req.body ?? {};
   if (typeof ativa !== 'boolean' || !empresaId || !unidadeId) return res.status(400).json({ erro: 'Campos obrigatórios ausentes.' });
@@ -308,7 +320,7 @@ router.get('/parametro/vagas/:id/agenda', async (req, res) => {
 });
 
 router.patch('/parametro/agenda/:id/status', async (req, res) => {
-  const usuario = verificarEdicao(req, res);
+  const usuario = verificarEdicao(req, res, 'parametro.escalas');
   if (!usuario) return;
   const { status, observacoes } = req.body ?? {};
   if (!status) return res.status(400).json({ erro: 'Informe o status.' });
@@ -322,7 +334,7 @@ router.patch('/parametro/agenda/:id/status', async (req, res) => {
 });
 
 router.post('/parametro/vagas/:id/agenda/regerar', async (req, res) => {
-  const usuario = verificarEdicao(req, res);
+  const usuario = verificarEdicao(req, res, 'parametro.escalas');
   if (!usuario) return;
   const { unidadeId, empresaId, tipoEscala, dataInicio } = req.body ?? {};
   if (!unidadeId || !empresaId || !tipoEscala || !dataInicio) {

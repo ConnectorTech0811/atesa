@@ -3,6 +3,7 @@ import './Monitoramento.css';
 import { useToast } from '../../../components/ToastContext';
 import { dataLocalISO, formatarDataBR, formatarMoeda } from '../../../utils/formatters';
 import {
+  ClienteComDados,
   LinhaValoresCliente,
   ModeloPlanilhaCliente,
   OpcoesEscala,
@@ -12,6 +13,7 @@ import {
   excluirValoresCliente,
   gerarPlanilhaFaturamento,
   importarValoresCliente,
+  listarClientesComDados,
   listarValoresCliente,
   obterModeloPlanilhaCliente,
   obterOpcoesEscala,
@@ -70,6 +72,25 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
   const [salvandoModelo, setSalvandoModelo] = useState(false);
   const [gerando, setGerando] = useState(false);
   const [baixando, setBaixando] = useState(false);
+  // Clientes com informações na competência: libera "Gerar planilha" e "Criar processo" (2026-12-01)
+  const [dadosClientes, setDadosClientes] = useState<Map<number, ClienteComDados> | null>(null);
+  const [erroDados, setErroDados] = useState('');
+  const [avisoGerar, setAvisoGerar] = useState('');
+  const [linhaAberta, setLinhaAberta] = useState<string | null>(null);
+
+  const carregarDadosClientes = async () => {
+    setDadosClientes(null);
+    setErroDados('');
+    if (!/^\d{4}-\d{2}$/.test(competencia)) return;
+    try {
+      const lista = await listarClientesComDados(competencia);
+      setDadosClientes(new Map(lista.map((c) => [c.empresa_id, c])));
+    } catch (e) {
+      setErroDados(e instanceof Error ? e.message : 'Erro ao verificar os clientes com informações.');
+    }
+  };
+
+  useEffect(() => { carregarDadosClientes(); }, [competencia]);
 
   useEffect(() => {
     obterOpcoesEscala().then(setOpcoes).catch((e) => showToast(e?.message || 'Erro ao carregar empresas.', 'error'));
@@ -87,6 +108,7 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
   useEffect(() => {
     carregarValores();
     setPlanilha(null);
+    setAvisoGerar('');
   }, [competencia, empresaId]);
 
   useEffect(() => {
@@ -158,7 +180,17 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
   };
 
   const handleGerar = async () => {
-    if (!empresaId) { showToast('Selecione a empresa (cliente).', 'warning'); return; }
+    if (!empresaId) {
+      setAvisoGerar('Não foi possível gerar a planilha: selecione um cliente com informações (marcado com ✓) na lista de clientes.');
+      showToast('Selecione um cliente com informações.', 'warning');
+      return;
+    }
+    if (!clienteLiberado) {
+      setAvisoGerar(`Não foi possível gerar a planilha: ${motivoBloqueio} Selecione um cliente marcado com ✓ (com informações) na lista de clientes.`);
+      showToast(motivoBloqueio, 'warning');
+      return;
+    }
+    setAvisoGerar('');
     setGerando(true);
     try {
       const p = await gerarPlanilhaFaturamento({ empresaId: Number(empresaId), competencia });
@@ -186,6 +218,21 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
   };
 
   const cols = colunasDoModelo(modelo);
+  const nomeCliente = opcoes.empresas.find((e) => e.id === empresaId)?.nome_empresa;
+  const dadosCliente = empresaId && dadosClientes ? dadosClientes.get(Number(empresaId)) : undefined;
+  const clienteLiberado = !!empresaId && !!dadosCliente?.tem_dados;
+  const competenciaBR = /^\d{4}-\d{2}$/.test(competencia) ? competencia.split('-').reverse().join('/') : competencia;
+  const empresasComDados = opcoes.empresas.filter((em) => dadosClientes?.get(em.id)?.tem_dados);
+  const empresasSemDados = opcoes.empresas.filter((em) => !dadosClientes?.get(em.id)?.tem_dados);
+  const motivoBloqueio = !empresaId
+    ? 'Selecione um cliente com informações para liberar.'
+    : erroDados ? 'Não foi possível verificar as informações do cliente.'
+      : !dadosClientes ? 'Verificando as informações do cliente...'
+        : !clienteLiberado ? `${nomeCliente ?? 'Este cliente'} não tem informações na competência ${competenciaBR}.` : '';
+  const descreverDados = (c?: ClienteComDados) => {
+    if (!c) return 'nenhuma jornada, nenhum plantão e nenhum cooperado alocado';
+    return `${c.jornadas} jornada(s) apontada(s) no App, ${c.plantoes} plantão(ões) na escala, ${c.cooperados_alocados} cooperado(s) alocado(s)`;
+  };
   const totalValores = (k: keyof ValorClienteSalvo) => valoresSalvos.reduce((s, v) => s + (Number(v[k]) || 0), 0);
 
   return (
@@ -212,7 +259,16 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
           <label>Cliente (empresa)</label>
           <select className="filter-select" value={empresaId} onChange={(e) => setEmpresaId(e.target.value ? Number(e.target.value) : '')}>
             <option value="">— Selecione —</option>
-            {opcoes.empresas.map((em) => <option key={em.id} value={em.id}>{em.nome_empresa}</option>)}
+            {dadosClientes ? (
+              <>
+                <optgroup label={`✓ Com informações em ${competenciaBR} (${empresasComDados.length})`}>
+                  {empresasComDados.map((em) => <option key={em.id} value={em.id}>✓ {em.nome_empresa}</option>)}
+                </optgroup>
+                <optgroup label={`✕ Sem informações em ${competenciaBR} (${empresasSemDados.length})`}>
+                  {empresasSemDados.map((em) => <option key={em.id} value={em.id}>✕ {em.nome_empresa} (sem informações)</option>)}
+                </optgroup>
+              </>
+            ) : opcoes.empresas.map((em) => <option key={em.id} value={em.id}>{em.nome_empresa}</option>)}
           </select>
         </div>
         <div className="filter-item" style={{ minWidth: 160 }}>
@@ -220,6 +276,46 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
           <input type="month" className="filter-input" value={competencia} onChange={(e) => setCompetencia(e.target.value)} />
         </div>
       </div>
+
+      {/* Aviso: só cliente com informações na competência libera Gerar planilha e Criar processo */}
+      {(() => {
+        const caixa = (cor: 'info' | 'erro' | 'ok', conteudo: React.ReactNode) => {
+          const estilos = {
+            info: { background: '#eff6ff', border: '1px solid #93c5fd', color: '#1e3a8a' },
+            erro: { background: '#fef2f2', border: '1px solid #fca5a5', color: '#991b1b' },
+            ok: { background: '#f0fdf4', border: '1px solid #86efac', color: '#166534' },
+          }[cor];
+          return <div role={cor === 'erro' ? 'alert' : 'status'} style={{ ...estilos, borderRadius: 10, padding: '12px 16px', margin: '0 0 16px', fontSize: 13.5, lineHeight: 1.5 }}>{conteudo}</div>;
+        };
+        if (erroDados) {
+          return caixa('erro', <>
+            <strong>⚠ Não foi possível verificar quais clientes têm informações:</strong> {erroDados}{' '}
+            <button type="button" className="btn-secondary-filter" style={{ marginLeft: 8 }} onClick={carregarDadosClientes}>Tentar novamente</button>
+            <div>Gerar planilha e Criar processo ficam bloqueados até a verificação funcionar.</div>
+          </>);
+        }
+        if (!dadosClientes) return caixa('info', <>Verificando quais clientes têm informações na competência {competenciaBR}...</>);
+        if (!empresaId) {
+          return caixa('info', <>
+            <strong>🔒 Selecione um cliente com informações para liberar os botões "Gerar planilha" e "Criar processo".</strong>
+            <div>
+              Na competência {competenciaBR}, {empresasComDados.length} cliente(s) têm informações (marcados com ✓ na lista)
+              e {empresasSemDados.length} não têm (marcados com ✕). Cliente com informações = tem jornadas apontadas no App ou plantões lançados na escala.
+            </div>
+          </>);
+        }
+        if (!clienteLiberado) {
+          return caixa('erro', <>
+            <strong>✕ O cliente {nomeCliente} não tem informações na competência {competenciaBR}.</strong>
+            <div>Encontrado: {descreverDados(dadosCliente)}. Sem jornadas apontadas no App nem plantões na escala, não há o que apurar.</div>
+            <div><strong>Gerar planilha e Criar processo estão bloqueados.</strong> Selecione um cliente marcado com ✓ ou troque a competência.</div>
+          </>);
+        }
+        return caixa('ok', <>
+          <strong>✓ {nomeCliente} tem informações na competência {competenciaBR}:</strong> {descreverDados(dadosCliente)}.
+          <div>Gerar planilha e Criar processo liberados.</div>
+        </>);
+      })()}
 
       {/* ── 1. Valores do cliente ── */}
       <div className="monitoramento-table-card">
@@ -338,7 +434,11 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button type="button" className="btn-primary-filter" onClick={handleGerar} disabled={gerando || !empresaId}>
+            {/* Bloqueado continua clicável para explicar o motivo (botão disabled não reage ao clique) */}
+            <button type="button" className="btn-primary-filter" onClick={handleGerar} disabled={gerando}
+              aria-disabled={!clienteLiberado} title={motivoBloqueio || undefined}
+              style={!clienteLiberado ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}>
+              {!clienteLiberado && '🔒 '}
               {gerando ? 'Gerando...' : planilha ? '↻ Atualizar' : 'Gerar planilha'}
             </button>
             {planilha && (
@@ -360,6 +460,11 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
           </div>
         </div>
 
+        {(avisoGerar || (!clienteLiberado && dadosClientes)) && (
+          <div role="alert" style={{ padding: '10px 24px', background: '#fef2f2', color: '#991b1b', fontSize: 13, fontWeight: 600, borderBottom: '1px solid #fecaca' }}>
+            🔒 {avisoGerar || `Gerar planilha bloqueado: ${motivoBloqueio}`}
+          </div>
+        )}
         {empresaId && (
           <div style={{ padding: '8px 24px', fontSize: 12.5, color: '#475569', borderBottom: '1px solid #f1f5f9' }}>
             {modeloCliente?.modelo ? (
@@ -381,18 +486,57 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
           <div className="table-responsive">
             <table className="monitoramento-table" style={{ fontSize: 12 }}>
               <thead>
-                <tr>{cols.map((c) => <th key={c.titulo} style={{ whiteSpace: 'nowrap' }}>{c.titulo}</th>)}</tr>
+                <tr><th title="Ver as jornadas e plantões que entraram na conta">Conferir</th>{cols.map((c) => <th key={c.titulo} style={{ whiteSpace: 'nowrap' }}>{c.titulo}</th>)}</tr>
               </thead>
               <tbody>
                 {planilha.linhas.length === 0 ? (
-                  <tr><td colSpan={cols.length} style={{ textAlign: 'center', padding: 28, color: '#94a3b8' }}>Nenhum cooperado alocado nesta empresa na competência.</td></tr>
-                ) : planilha.linhas.map((l, i) => (
-                  <tr key={`${l.alocacao_id ?? 'v'}-${l.candidato_id}-${i}`}
+                  <tr><td colSpan={cols.length + 1} style={{ textAlign: 'center', padding: 28, color: '#94a3b8' }}>Nenhum cooperado alocado nesta empresa na competência.</td></tr>
+                ) : planilha.linhas.map((l, i) => {
+                  const chave = `${l.alocacao_id ?? 'v'}-${l.candidato_id}-${i}`;
+                  const aberto = linhaAberta === chave;
+                  const det = l.detalhe ?? [];
+                  return (
+                  <React.Fragment key={chave}>
+                  <tr
                     style={l.origem === 'escala' ? { background: '#fffbeb' } : undefined}
                     title={l.origem === 'escala' ? 'Plantões na escala deste cliente sem alocação ativa do cooperado no período (ex.: cobertura de falta). Confira antes de faturar.' : undefined}>
+                    <td>
+                      {det.length > 0 && (
+                        <button type="button" className="btn-action-view" onClick={() => setLinhaAberta(aberto ? null : chave)}
+                          title="Ver as jornadas do App e os plantões da escala que entraram na conta desta linha">
+                          {aberto ? '▾' : '▸'} {det.length}
+                        </button>
+                      )}
+                    </td>
                     {cols.map((c) => <td key={c.titulo} style={{ whiteSpace: 'nowrap' }}>{formatarCelula(c.valor(l))}</td>)}
                   </tr>
-                ))}
+                  {aberto && (
+                    <tr><td colSpan={cols.length + 1} style={{ background: '#f8fafc', padding: '10px 24px' }}>
+                      <strong style={{ fontSize: 12.5 }}>O que entrou na conta de {l.cooperado}:</strong>
+                      <table style={{ fontSize: 12, marginTop: 6, borderCollapse: 'collapse' }}>
+                        <thead><tr>{['Data', 'Origem', 'Início', 'Fim', 'Horas', 'Turno', 'Na escala?'].map((t) => <th key={t} style={{ textAlign: 'left', padding: '3px 12px 3px 0', color: '#475569' }}>{t}</th>)}</tr></thead>
+                        <tbody>
+                          {det.map((d, k) => (
+                            <tr key={k}>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{formatarDataBR(d.data)}</td>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{d.origem === 'app' ? 'Batidas do App' : 'Plantão marcado como realizado na escala (sem batida)'}</td>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{d.inicio ?? '—'}</td>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{d.fim ? `${d.fim}${d.fim_data && d.fim_data !== d.data ? ` (${formatarDataBR(d.fim_data)})` : ''}` : '—'}</td>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{(d.minutos / 60).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}</td>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{d.turno === 'diurno' ? 'Diurno' : 'Noturno'}</td>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{d.com_escala ? 'Sim' : 'Não'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 6 }}>
+                        Cada linha acima conta como 1 plantão/dia na planilha. Compare com os apontamentos do cooperado no Monitoramento.
+                      </div>
+                    </td></tr>
+                  )}
+                  </React.Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -416,7 +560,8 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
       <PlanilhaValoresFaturamento empresaId={empresaId} planilha={planilha} />
 
       {/* ── 4. Processo de faturamento ── */}
-      <ProcessoFaturamento empresaId={empresaId} competencia={competencia} nomeEmpresa={opcoes.empresas.find((e) => e.id === empresaId)?.nome_empresa} />
+      <ProcessoFaturamento empresaId={empresaId} competencia={competencia} nomeEmpresa={nomeCliente}
+        bloqueioCriacao={clienteLiberado ? '' : motivoBloqueio} />
     </div>
   );
 };

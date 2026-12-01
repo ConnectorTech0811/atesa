@@ -274,6 +274,12 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
   const { showToast } = useToast();
   const { usuario } = useAuth();
   const { temPermissao } = usePermissoes();
+  // Ações da ficha conforme Permissões e Grupos (mesma regra do servidor)
+  const podeCooperados = temPermissao('beneficios.cooperados'); // dados pessoais, endereço, bancários e sensíveis
+  const podeDescontos = temPermissao('beneficios.descontos'); // descontos fixos e cotas mensais
+  const podeDocumentos = temPermissao('beneficios.documentos');
+  // Inativar/desligar/reativar: o servidor aceita qualquer um dos dois itens
+  const podeInativar = temPermissao('ra.candidatos_inativar') || podeCooperados;
   const [candidato, setCandidato] = useState<Candidato>(candInicial);
   const acessoESocial = useAcessoESocial();
   // Alocações ficam em estado próprio para refletir encerramentos feitos nesta ficha
@@ -539,20 +545,23 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
       const wppLimpo = candidato.whatsapp?.trim() || telLimpo;
       const emailLimpo = candidato.email?.trim() || null;
 
+      // Só grava as partes liberadas ao usuário (o servidor recusaria as demais)
       const resultados = await Promise.allSettled([
-        salvarDadosSensiveis(candidato.id, ds),
-        atualizarCandidato(candidato.id, {
-          nome: nomeLimpo,
-          email: emailLimpo ?? undefined,
-          telefone: telLimpo ?? undefined,
-          whatsapp: wppLimpo ?? undefined,
-          cooperativa: candidato.cooperativa || 'ATESA',
-          tipo_contratacao: tipoContratacao,
-          observacoes: candidato.observacoes ?? undefined,
-        }),
-        salvarDadosBancarios(candidato.id, db),
-        salvarDescontos(candidato.id, desc),
-        salvarQualificacoesCandidato(candidato.id, qualSelecionadas),
+        ...(podeCooperados ? [
+          salvarDadosSensiveis(candidato.id, ds),
+          atualizarCandidato(candidato.id, {
+            nome: nomeLimpo,
+            email: emailLimpo ?? undefined,
+            telefone: telLimpo ?? undefined,
+            whatsapp: wppLimpo ?? undefined,
+            cooperativa: candidato.cooperativa || 'ATESA',
+            tipo_contratacao: tipoContratacao,
+            observacoes: candidato.observacoes ?? undefined,
+          }),
+          salvarDadosBancarios(candidato.id, db),
+          salvarQualificacoesCandidato(candidato.id, qualSelecionadas),
+        ] : []),
+        ...(podeDescontos ? [salvarDescontos(candidato.id, desc)] : []),
       ]);
 
       const erros = resultados
@@ -1185,7 +1194,7 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
               </button>
             )}
 
-            {candidato.status === 1 && temPermissao('ra.candidatos_inativar') && (
+            {candidato.status === 1 && podeInativar && (
               <>
                 <button
                   onClick={() => setModalInativar(true)}
@@ -1211,7 +1220,7 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
                 </button>
               </>
             )}
-            {candidato.status === 2 && temPermissao('ra.candidatos_inativar') && (
+            {candidato.status === 2 && podeInativar && (
               <>
                 <button
                   onClick={handleReativar}
@@ -1237,7 +1246,7 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
                 </button>
               </>
             )}
-            {candidato.status === 4 && temPermissao('ra.candidatos_inativar') && (
+            {candidato.status === 4 && podeInativar && (
               <button
                 onClick={handleReativar}
                 title="Recontratar / Reativar cooperado desligado"
@@ -1327,7 +1336,7 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
 
         {/* ── ABA: Dados Pessoais ──────────────────────────────────────────── */}
         {aba === 'pessoal' && (
-          <>
+          <fieldset disabled={!podeCooperados} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <div style={card}>
               <p style={sTitle}>Informações Pessoais</p>
 
@@ -1629,12 +1638,12 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
                 </Campo>
               </div>
             </div>
-          </>
+          </fieldset>
         )}
 
         {/* ── ABA: Endereço ──────────────────────────────────────────────────── */}
         {aba === 'endereco' && (
-          <>
+          <fieldset disabled={!podeCooperados} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <div style={card}>
               <p style={sTitle}>Endereço Residencial</p>
               <div style={{ ...grid3, marginBottom: 12 }}>
@@ -1670,12 +1679,12 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
                 </Campo>
               </div>
             </div>
-          </>
+          </fieldset>
         )}
 
         {/* ── ABA: Dados Bancários ───────────────────────────────────────────── */}
         {aba === 'bancario' && (
-          <>
+          <fieldset disabled={!podeCooperados} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <div style={card}>
               <p style={sTitle}>Conta Bancária</p>
               <div style={{ ...grid3, marginBottom: 12 }}>
@@ -1745,13 +1754,14 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
                 </Campo>
               </div>
             </div>
-          </>
+          </fieldset>
         )}
 
         {/* ── ABA: Documentos ───────────────────────────────────────────────── */}
         {aba === 'documentos' && (
           <>
-            {/* Upload */}
+            {/* Upload: item "beneficios.documentos" */}
+            {podeDocumentos && (
             <div style={card}>
               <p style={sTitle}>Enviar Documento</p>
               <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
@@ -1779,6 +1789,7 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
               </div>
               <p style={{ fontSize: 11, color: '#999', marginTop: 8 }}>Formatos aceitos: JPG, PNG, WEBP, PDF — máx. 10 MB</p>
             </div>
+            )}
 
             {/* Lista de documentos */}
             <div style={card}>
@@ -1849,7 +1860,7 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
 
         {/* ── ABA: Descontos ────────────────────────────────────────────────── */}
         {aba === 'descontos' && (
-          <>
+          <fieldset disabled={!podeDescontos} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <div style={card}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 8 }}>
                 <p style={{ ...sTitle, marginBottom: 0, borderBottom: 'none', paddingBottom: 0 }}>
@@ -2065,7 +2076,7 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
                 ))}
               </div>
             </div>
-          </>
+          </fieldset>
         )}
 
         {/* ── ABA: Auditoria e Históricos ──────────────────────────────────── */}
@@ -3126,15 +3137,17 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
           <IonButton shape="round" fill="outline" color="medium" onClick={onVoltar}>
             Fechar
           </IonButton>
-          <IonButton
-            shape="round"
-            color="primary"
-            disabled={salvandoTudo}
-            onClick={salvarTudo}
-            style={{ fontWeight: 700 }}
-          >
-            {salvandoTudo ? 'Salvando tudo…' : 'Salvar Todas as Informações'}
-          </IonButton>
+          {(podeCooperados || podeDescontos) && (
+            <IonButton
+              shape="round"
+              color="primary"
+              disabled={salvandoTudo}
+              onClick={salvarTudo}
+              style={{ fontWeight: 700 }}
+            >
+              {salvandoTudo ? 'Salvando tudo…' : 'Salvar Todas as Informações'}
+            </IonButton>
+          )}
         </div>
       </div>
     </div>

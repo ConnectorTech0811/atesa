@@ -17,14 +17,17 @@ import {
   salvarPermissoesUsuario,
 } from '../../api/gruposApi';
 import { Usuario, listarUsuarios, rotuloTipoUsuario } from '../../api/usuariosApi';
+import { useAuth } from '../../auth/AuthContext';
 import { FUNCIONALIDADES, usePermissoes } from '../../auth/PermissoesContext';
+import { permitido, ITENS_RESTRITOS } from '../../auth/regrasPermissao';
 
 type Aba = 'grupos' | 'usuarios';
 
 // ── Toggle visual ─────────────────────────────────────────────────────────────
-const Toggle: React.FC<{ ativo: boolean; onChange: (v: boolean) => void; disabled?: boolean }> = ({ ativo, onChange, disabled }) => (
+const Toggle: React.FC<{ ativo: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string }> = ({ ativo, onChange, disabled, title }) => (
   <button
     disabled={disabled}
+    title={title}
     onClick={() => onChange(!ativo)}
     style={{
       width: 44, height: 24, borderRadius: 12, border: 'none', cursor: disabled ? 'default' : 'pointer',
@@ -39,48 +42,29 @@ const Toggle: React.FC<{ ativo: boolean; onChange: (v: boolean) => void; disable
 );
 
 // ── Padrão de cada perfil (o que vale quando não há permissão salva) ──────────
-// Deve refletir as regras reais: ROTAS_PERMITIDAS (DashboardLayout), auth/acesso*.ts e o servidor.
+// Deve refletir as regras reais: auth/regrasPermissao.ts (usada pelo DashboardLayout e auth/acesso*.ts) e o servidor.
 // Antes (até 2026-11-27) o padrão da Supervisão vinha com Monitoramento e Agenda desligados; salvar as
 // permissões individuais de um supervisor gravava esses "false" e bloqueava as telas dele.
-const ITENS_RESTRITOS = ['financeiro.excecao_pagamento'];
-const MODULOS_PADRAO: Record<string, string[]> = {
-  consultor: ['empresas'],
-  executivo_contas: ['executivo', 'agenda'],
-  parametro: [],
-  ra: ['ra'],
-  beneficios: ['beneficios', 'esocial'],
-  supervisao: ['monitoramento', 'agenda', 'empresas'],
-  faturamento: ['empresas', 'taxas', 'esocial_fechamento'],
-  financeiro: ['taxas', 'financeiro'],
-  suporte: ['usuarios', 'empresas', 'executivo', 'agenda', 'permissoes', 'ra', 'beneficios', 'esocial', 'esocial_fechamento', 'monitoramento', 'taxas', 'financeiro'],
-  escalista: [],
-};
-// Itens liberados por padrão sem o módulo inteiro
-const ITENS_PADRAO: Record<string, string[]> = {
-  faturamento: ['monitoramento.faturamento'],
-  escalista: ['monitoramento.escalas'],
-};
-
 function padraoDoPerfil(perfil: string): MapaPermissoes {
+  // O padrão é exatamente o que a regra única libera sem nenhuma permissão salva
   const perms: MapaPermissoes = {};
-  const modulos = MODULOS_PADRAO[perfil] ?? [];
   FUNCIONALIDADES.forEach((f) => {
-    const ligado = perfil === 'administrador' || modulos.includes(f.id);
-    perms[f.id] = ligado;
-    f.itens.forEach((i) => { perms[i.id] = ligado && (perfil === 'administrador' || !ITENS_RESTRITOS.includes(i.id)); });
+    perms[f.id] = permitido(perfil, {}, f.id);
+    f.itens.forEach((i) => { perms[i.id] = permitido(perfil, {}, i.id); });
   });
-  (ITENS_PADRAO[perfil] ?? []).forEach((i) => { perms[i] = true; });
-  // Todos os perfis visualizam o Parâmetro (somente PDFs de clientes ativos); a edição é do perfil Parâmetro
-  if (perfil !== 'escalista') {
-    perms.parametro = true;
-    FUNCIONALIDADES.find((f) => f.id === 'parametro')?.itens.forEach((i) => { perms[i.id] = true; });
-  }
   return perms;
 }
 
 /** Só o que difere do padrão do perfil é gravado como permissão individual. */
 function diferencasDoPadrao(perms: MapaPermissoes, padrao: MapaPermissoes): MapaPermissoes {
-  return Object.fromEntries(Object.entries(perms).filter(([k, v]) => Boolean(padrao[k]) !== Boolean(v)));
+  const salvar: MapaPermissoes = Object.fromEntries(Object.entries(perms).filter(([k, v]) => Boolean(padrao[k]) !== Boolean(v)));
+  // Item desligado dentro de módulo ligado é gravado como false: sem isso, liberar um módulo fora do
+  // padrão liberava também todos os itens dele (item ausente = liberado).
+  FUNCIONALIDADES.forEach((f) => {
+    if (!perms[f.id]) return;
+    f.itens.forEach((i) => { if (!perms[i.id]) salvar[i.id] = false; });
+  });
+  return salvar;
 }
 
 // ── Painel de permissões (reutilizado para grupo e para usuário) ──────────────
@@ -91,23 +75,29 @@ const PainelPermissoes: React.FC<{
   onSalvar: () => void;
   titulo: string;
   mensagem?: { tipo: 'erro' | 'sucesso'; texto: string } | null;
-}> = ({ permissoes, onChange, salvando, onSalvar, titulo, mensagem }) => {
+  /** false: painel só para consulta (sem o item de edição correspondente). */
+  podeEditar: boolean;
+  /** Quem não é Administrador só concede/altera o que ele mesmo tem (o servidor recusa o resto). */
+  podeConceder: (id: string) => boolean;
+}> = ({ permissoes, onChange, salvando, onSalvar, titulo, mensagem, podeEditar, podeConceder }) => {
   const toggle = (id: string, val: boolean) => {
     const novo = { ...permissoes, [id]: val };
     // Pai desativado desativa os filhos; pai ativado ativa os filhos (o admin desliga os que não quiser).
     // Antes só ativava filhos ausentes, mas o painel sempre carrega todos como false e nada era ligado.
+    // Filhos que o usuário logado não pode conceder ficam como estão.
     const func = FUNCIONALIDADES.find((f) => f.id === id);
     if (func) {
-      func.itens.forEach((i) => { novo[i.id] = val && !ITENS_RESTRITOS.includes(i.id); });
+      func.itens.forEach((i) => { if (podeConceder(i.id)) novo[i.id] = val && !ITENS_RESTRITOS.includes(i.id); });
     }
     // Se filho ativado, garante que pai está ativo
     const filho = FUNCIONALIDADES.flatMap((f) => f.itens).find((i) => i.id === id);
     if (filho && val) {
       const pai = FUNCIONALIDADES.find((f) => f.itens.some((i) => i.id === id));
-      if (pai) novo[pai.id] = true;
+      if (pai && podeConceder(pai.id)) novo[pai.id] = true;
     }
     onChange(novo);
   };
+  const SEM_CONCEDER = 'Você não pode conceder uma permissão que não tem';
 
   const get = (id: string) => (id in permissoes ? permissoes[id] : false);
 
@@ -115,9 +105,11 @@ const PainelPermissoes: React.FC<{
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: mensagem ? 8 : 16 }}>
         <h3 style={{ fontSize: 14, color: '#2e6b32', margin: 0 }}>{titulo}</h3>
-        <IonButton size="small" shape="round" color="secondary" onClick={onSalvar} disabled={salvando}>
-          {salvando ? 'Salvando...' : 'Salvar'}
-        </IonButton>
+        {podeEditar && (
+          <IonButton size="small" shape="round" color="secondary" onClick={onSalvar} disabled={salvando}>
+            {salvando ? 'Salvando...' : 'Salvar'}
+          </IonButton>
+        )}
       </div>
       {mensagem && (
         <p style={{ fontSize: 12, marginBottom: 12, padding: '6px 10px', borderRadius: 6, background: mensagem.tipo === 'sucesso' ? '#e8f5e9' : '#fce4ec', color: mensagem.tipo === 'sucesso' ? '#2e6b32' : '#c62828', border: `1px solid ${mensagem.tipo === 'sucesso' ? '#a5d6a7' : '#ef9a9a'}` }}>
@@ -130,14 +122,16 @@ const PainelPermissoes: React.FC<{
           <div key={func.id} style={{ marginBottom: 16, border: '1px solid #e0e0e0', borderRadius: 8, overflow: 'hidden' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: paiAtivo ? '#f0f7f0' : '#f5f5f5' }}>
               <span style={{ fontWeight: 600, fontSize: 13, color: paiAtivo ? '#2e6b32' : '#999' }}>{func.label}</span>
-              <Toggle ativo={paiAtivo} onChange={(v) => toggle(func.id, v)} />
+              <Toggle ativo={paiAtivo} onChange={(v) => toggle(func.id, v)}
+                disabled={!podeEditar || !podeConceder(func.id)} title={podeEditar && !podeConceder(func.id) ? SEM_CONCEDER : undefined} />
             </div>
             {func.itens.map((item) => {
               const itemAtivo = get(item.id);
               return (
                 <div key={item.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px 8px 28px', borderTop: '1px solid #f0f0f0', background: '#fff', opacity: paiAtivo ? 1 : 0.4 }}>
                   <span style={{ fontSize: 12, color: itemAtivo && paiAtivo ? '#333' : '#aaa' }}>{item.label}</span>
-                  <Toggle ativo={itemAtivo} onChange={(v) => toggle(item.id, v)} disabled={!paiAtivo} />
+                  <Toggle ativo={itemAtivo} onChange={(v) => toggle(item.id, v)}
+                    disabled={!paiAtivo || !podeEditar || !podeConceder(item.id)} title={podeEditar && !podeConceder(item.id) ? SEM_CONCEDER : undefined} />
                 </div>
               );
             })}
@@ -151,6 +145,13 @@ const PainelPermissoes: React.FC<{
 // ── Componente principal ──────────────────────────────────────────────────────
 const GerenciamentoPermissoes: React.FC = () => {
   const { temPermissao } = usePermissoes();
+  const { usuario: usuarioLogado } = useAuth();
+  const ehAdminLogado = usuarioLogado?.perfil === 'administrador';
+  const podeEditarGrupos = temPermissao('permissoes.grupos_editar');
+  const podeEditarUsuarios = temPermissao('permissoes.usuarios_editar');
+  // Só concede o que tem (Administrador tem tudo; financeiro.excecao_pagamento exige concessão explícita)
+  const podeConceder = (id: string) => temPermissao(id);
+  const abasVisiveis: Aba[] = podeEditarUsuarios ? ['grupos', 'usuarios'] : ['grupos'];
   const [aba, setAba] = useState<Aba>('grupos');
 
   // ── estado grupos ────────────────────────────────────────────────────────────
@@ -293,7 +294,7 @@ const GerenciamentoPermissoes: React.FC = () => {
     setMsgPerm(null);
     try {
       await salvarPermissoesGrupo(grupoSelecionado.id, permissoesGrupo);
-      setMsgPerm({ tipo: 'sucesso', texto: 'Permissões salvas! Os membros precisam sair e entrar de novo no sistema para as mudanças valerem.' });
+      setMsgPerm({ tipo: 'sucesso', texto: 'Permissões salvas! Valem em até 30 segundos para os membros (recarregue a página deles para ver o menu atualizado).' });
     } catch (e) {
       setMsgPerm({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Erro ao salvar permissões.' });
     } finally {
@@ -309,7 +310,7 @@ const GerenciamentoPermissoes: React.FC = () => {
     try {
       // Grava só o que difere do padrão do perfil: o resto continua seguindo o padrão
       await salvarPermissoesUsuario(usuarioSelecionado.id, diferencasDoPadrao(permissoesUsuario, padraoDoPerfil(usuarioSelecionado.tipo_usuario)));
-      setMsgPermUsuario({ tipo: 'sucesso', texto: 'Permissões salvas! O usuário precisa sair e entrar de novo no sistema para as mudanças valerem.' });
+      setMsgPermUsuario({ tipo: 'sucesso', texto: 'Permissões salvas! Valem em até 30 segundos para o usuário (recarregue a página dele para ver o menu atualizado).' });
     } catch (e) {
       setMsgPermUsuario({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Erro ao salvar permissões.' });
     } finally {
@@ -318,7 +319,9 @@ const GerenciamentoPermissoes: React.FC = () => {
   };
 
   const usuariosFiltrados = usuarios.filter((u) =>
-    !filtroNome || u.nome.toLowerCase().includes(filtroNome.toLowerCase())
+    // Permissões de um Administrador só podem ser editadas por outro Administrador
+    (ehAdminLogado || u.tipo_usuario !== 'administrador') &&
+    (!filtroNome || u.nome.toLowerCase().includes(filtroNome.toLowerCase()))
   );
 
   const naoMembros = todosUsuarios.filter((u) => !membros.some((m) => m.id === u.id));
@@ -340,7 +343,7 @@ const GerenciamentoPermissoes: React.FC = () => {
 
       {/* Abas principais */}
       <div style={{ display: 'flex', gap: 0, marginBottom: 24, borderBottom: '2px solid #e0e0e0' }}>
-        {(['grupos', 'usuarios'] as Aba[]).map((a) => (
+        {abasVisiveis.map((a) => (
           <button
             key={a}
             onClick={() => { setAba(a); setGrupoSelecionado(null); setUsuarioSelecionado(null); }}
@@ -425,6 +428,7 @@ const GerenciamentoPermissoes: React.FC = () => {
               {subAba === 'membros' && (
                 <div>
                   {/* Busca para adicionar membro */}
+                  {podeEditarGrupos && (
                   <div style={{ marginBottom: 16 }}>
                     <label style={{ fontSize: 12, color: '#555', display: 'block', marginBottom: 4 }}>Adicionar usuário ao grupo</label>
                     <input
@@ -469,6 +473,7 @@ const GerenciamentoPermissoes: React.FC = () => {
                       </div>
                     )}
                   </div>
+                  )}
 
                   {/* Lista de membros atuais */}
                   <div style={{ fontSize: 12, color: '#555', marginBottom: 8, fontWeight: 600 }}>
@@ -483,12 +488,14 @@ const GerenciamentoPermissoes: React.FC = () => {
                           <span style={{ fontSize: 11, color: '#888', marginLeft: 8 }}>{rotuloTipoUsuario(m.tipo_usuario as any)}</span>
                           {!m.ativo && <span style={{ fontSize: 10, color: '#c62828', marginLeft: 6 }}>inativo</span>}
                         </div>
-                        <button
-                          onClick={() => handleRemoverMembro(m.id)}
-                          style={{ background: 'none', border: '1px solid #ffcdd2', borderRadius: 4, padding: '2px 10px', cursor: 'pointer', fontSize: 11, color: '#c62828' }}
-                        >
-                          Remover
-                        </button>
+                        {podeEditarGrupos && (
+                          <button
+                            onClick={() => handleRemoverMembro(m.id)}
+                            style={{ background: 'none', border: '1px solid #ffcdd2', borderRadius: 4, padding: '2px 10px', cursor: 'pointer', fontSize: 11, color: '#c62828' }}
+                          >
+                            Remover
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -499,8 +506,10 @@ const GerenciamentoPermissoes: React.FC = () => {
               {subAba === 'permissoes' && (
                 <>
                 <p style={{ fontSize: 12, color: '#795548', background: '#fff8e1', padding: '8px 12px', borderRadius: 6, margin: '0 0 12px' }}>
-                  O grupo só <strong>libera</strong> acesso: o que ficar desligado aqui continua seguindo o padrão do perfil de cada membro.
-                  Para bloquear algo de um usuário, use as permissões individuais dele.
+                  O grupo <strong>libera</strong> acesso: módulo desligado aqui não tira o que o perfil do membro já tem por padrão.
+                  Dentro de um módulo que o grupo libera, o item desligado fica bloqueado para os membros.
+                  Para bloquear um módulo inteiro de um usuário, use as permissões individuais dele.
+                  As mudanças valem em até 30 segundos, sem precisar sair e entrar de novo.
                 </p>
                 <PainelPermissoes
                   titulo={`Permissões — ${grupoSelecionado.nome}`}
@@ -509,6 +518,8 @@ const GerenciamentoPermissoes: React.FC = () => {
                   salvando={salvandoPerm}
                   onSalvar={handleSalvarPermGrupo}
                   mensagem={msgPerm}
+                  podeEditar={podeEditarGrupos}
+                  podeConceder={podeConceder}
                 />
                 </>
               )}
@@ -518,7 +529,7 @@ const GerenciamentoPermissoes: React.FC = () => {
       )}
 
       {/* ── ABA USUÁRIOS ── */}
-      {aba === 'usuarios' && (
+      {aba === 'usuarios' && podeEditarUsuarios && (
         <div style={{ display: 'grid', gridTemplateColumns: usuarioSelecionado ? '280px 1fr' : '1fr', gap: 20 }}>
           {/* Lista de usuários */}
           <div>
@@ -557,7 +568,11 @@ const GerenciamentoPermissoes: React.FC = () => {
                     type="button"
                     className="btn-secundario"
                     style={{ fontSize: 12 }}
-                    onClick={() => { setPermissoesUsuario(padraoDoPerfil(usuarioSelecionado.tipo_usuario)); setMsgPermUsuario({ tipo: 'sucesso', texto: 'Padrão do perfil carregado. Clique em Salvar para aplicar.' }); }}
+                    onClick={() => {
+                      // O que o usuário logado não pode conceder fica como está
+                      const padrao = padraoDoPerfil(usuarioSelecionado.tipo_usuario);
+                      setPermissoesUsuario((atual) => Object.fromEntries(Object.keys(padrao).map((k) => [k, podeConceder(k) ? padrao[k] : Boolean(atual[k])])));
+                      setMsgPermUsuario({ tipo: 'sucesso', texto: 'Padrão do perfil carregado. Clique em Salvar para aplicar.' }); }}
                   >
                     Restaurar padrão do perfil
                   </button>
@@ -570,6 +585,8 @@ const GerenciamentoPermissoes: React.FC = () => {
                 salvando={salvandoPermUsuario}
                 onSalvar={handleSalvarPermUsuario}
                 mensagem={msgPermUsuario}
+                podeEditar={podeEditarUsuarios}
+                podeConceder={podeConceder}
               />
             </div>
           )}

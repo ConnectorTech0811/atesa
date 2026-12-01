@@ -289,8 +289,8 @@ const Sidebar: React.FC<Props> = ({ collapsed, onToggle }) => {
         : [];
     }
 
-    if (usuario.perfil === 'administrador' || usuario.perfil === 'suporte') {
-      return incluirFaturamento(MENU_POR_PERFIL[usuario.perfil] ?? MENU_POR_PERFIL.administrador);
+    if (usuario.perfil === 'administrador') {
+      return incluirFaturamento(MENU_POR_PERFIL.administrador);
     }
 
     const menu: MenuItem[] = [];
@@ -306,21 +306,16 @@ const Sidebar: React.FC<Props> = ({ collapsed, onToggle }) => {
       { id: 'monitoramento', path: '/dashboard/monitoramento', label: 'Monitoramento', icone: IconEnfermeira },
       // Supervisão usa a mesma permissão do módulo Monitoramento
       { id: 'monitoramento', path: '/dashboard/supervisao', label: 'Supervisão', icone: IconMonitoramento },
-      { id: 'taxas', path: '/dashboard/taxas', label: 'Taxas e Impostos', icone: IconPercent },
+      // Taxas: a tela exige também o item "taxas.visualizar" (mesma regra do DashboardLayout)
+      { id: 'taxas.visualizar', path: '/dashboard/taxas', label: 'Taxas e Impostos', icone: IconPercent },
       { id: 'esocial_fechamento', path: '/dashboard/esocial-fechamento', label: 'Fechamento eSocial', icone: IconClipboard },
-      // Área reservada: só aparece para quem tiver "esocial_folha" liberado (fora do menu padrão de todos os perfis)
+      // Área reservada: padrão só do Suporte; demais perfis só com "esocial_folha" liberado (ver acessoESocial.ts)
       { id: 'esocial_folha', path: '/dashboard/esocial-folha', label: 'eSocial — Folha e Lotes', icone: IconClipboard },
     ];
 
-    const menuPadraoDoPerfil = (MENU_POR_PERFIL[usuario.perfil] ?? []).map((i) => i.path);
-
+    // Regra única (auth/regrasPermissao.ts): vale também para o Suporte (o que for desmarcado some do menu)
     for (const item of todosModulosMenu) {
-      const estaNoPadrao = menuPadraoDoPerfil.includes(item.path);
-      const temAcesso = estaNoPadrao
-        ? permissoes[item.id] !== false
-        : permissoes[item.id] === true;
-
-      if (temAcesso) {
+      if (temPermissao(item.id)) {
         menu.push({
           label: item.labelAlt || item.label,
           path: item.path,

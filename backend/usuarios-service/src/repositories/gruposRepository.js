@@ -113,19 +113,29 @@ export async function limparPermissoesUsuario(usuarioId) {
 // Resolução: permissão de usuário > grupo (só libera) > padrão do perfil
 
 export async function permissoesEfetivasUsuario(usuarioId) {
-  // Permissões de todos os grupos do usuário (OR entre grupos: basta um grupo ter ativo=1)
+  // Permissões dos grupos do usuário. Grupo libera (2026-11-27): "false" de módulo não bloqueia o padrão
+  // do perfil. Mas um item desligado dentro de um módulo que o próprio grupo libera vale como false
+  // (2026-12-01), senão liberar o módulo no grupo liberava todos os itens dele. Entre grupos, true vence.
   const [grupoLinhas] = await pool.query(
-    `SELECT pg.funcionalidade, MAX(pg.ativo) AS ativo
+    `SELECT pg.grupo_id, pg.funcionalidade, pg.ativo
      FROM permissoes_grupo pg
      JOIN usuarios_grupos ug ON ug.grupo_id = pg.grupo_id
-     WHERE ug.usuario_id = ?
-     GROUP BY pg.funcionalidade`,
+     WHERE ug.usuario_id = ?`,
     [usuarioId]
   );
-  // Grupo só libera (2026-11-27): o painel do grupo grava como "false" tudo o que não foi ligado, e esses
-  // "false" bloqueavam módulos que o perfil já tem por padrão (ex.: Monitoramento e Agenda do Supervisor).
-  // Bloqueios ficam nas permissões individuais do usuário.
-  const porGrupo = Object.fromEntries(grupoLinhas.filter((r) => Boolean(r.ativo)).map((r) => [r.funcionalidade, true]));
+  const porGrupoId = new Map();
+  for (const r of grupoLinhas) {
+    if (!porGrupoId.has(r.grupo_id)) porGrupoId.set(r.grupo_id, {});
+    porGrupoId.get(r.grupo_id)[r.funcionalidade] = Boolean(r.ativo);
+  }
+  const porGrupo = {};
+  for (const perms of porGrupoId.values()) {
+    for (const [f, ativo] of Object.entries(perms)) {
+      if (ativo) { porGrupo[f] = true; continue; }
+      const modulo = f.split('.')[0];
+      if (f.includes('.') && perms[modulo] === true && porGrupo[f] !== true) porGrupo[f] = false;
+    }
+  }
 
   // Override individual
   const porUsuario = await listarPermissoesUsuario(usuarioId);

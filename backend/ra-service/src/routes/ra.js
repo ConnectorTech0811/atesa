@@ -38,16 +38,27 @@ import {
 } from '../repositories/raRepository.js';
 import { pool } from '../config/database.js';
 import { validarCpf } from '../utils/validarCpf.js';
-import { criarVerificadorAcesso } from '../../../shared/src/auth.js';
+import { obterTipo, obterUsuarioAutenticado } from '../../../shared/src/auth.js';
+import { temPermissao } from '../../../shared/src/permissoes.js';
 
 const router = Router();
 
-// Permite perfis autorizados ou usuários com permissão
-const verificarAcesso = criarVerificadorAcesso(
-  ['administrador', 'suporte', 'ra', 'supervisao', 'admin', 'beneficios', 'financeiro', 'faturamento', 'diretoria', 'gerencia', 'comercial', 'operacional'],
-  'RA',
-  'ra'
-);
+// Permissões e Grupos (2026-12-01): cada rota exige ao menos uma das funcionalidades.
+// O Benefícios usa várias rotas do RA (cooperados, vagas, alocação), por isso elas aceitam também
+// o módulo/itens do Benefícios. Item exige o módulo dele (shared/src/permissoes.js).
+function verificar(req, res, funcionalidades) {
+  const usuario = obterUsuarioAutenticado(req);
+  if (!usuario) {
+    res.status(401).json({ erro: 'Usuário não identificado.' });
+    return false;
+  }
+  if (!funcionalidades.some((f) => temPermissao(req, f))) {
+    res.status(403).json({ erro: 'Seu usuário não tem permissão para esta ação (Permissões e Grupos).' });
+    return false;
+  }
+  return usuario;
+}
+const verificarAcesso = (req, res) => verificar(req, res, ['ra']);
 
 function podeVerInterno(req) {
   const tipo = req.headers['x-usuario-tipo'];
@@ -59,8 +70,9 @@ function podeVerInterno(req) {
   return nome.includes('edilaine') || nome.includes('raquel') || email.includes('edilaine') || email.includes('raquel');
 }
 
+// Geolocalização fica em Cadastro de Usuários: módulo Usuários ou RA
 function verificarAcessoGeolocalizacao(req, res) {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['usuarios', 'ra']);
   if (!usuario) return null;
   return usuario;
 }
@@ -227,7 +239,7 @@ router.delete('/ra/geolocalizacoes/:id', async (req, res) => {
 // ── Suporte e Acompanhamento de Adesões ─────────────────────────────────────
 
 router.get('/ra/suporte/cooperados', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   try {
     const { busca, cooperativa, statusAdesao } = req.query;
@@ -240,7 +252,7 @@ router.get('/ra/suporte/cooperados', async (req, res) => {
 });
 
 router.get('/ra/suporte/cooperados/:id', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   try {
     const detalhe = await buscarSuporteCooperadoDetalhe(req.params.id);
@@ -255,7 +267,7 @@ router.get('/ra/suporte/cooperados/:id', async (req, res) => {
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 
 router.get('/ra/metricas', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   try {
     const dados = await obterMetricasRA();
@@ -269,7 +281,7 @@ router.get('/ra/metricas', async (req, res) => {
 // ── Candidatos ────────────────────────────────────────────────────────────────
 
 router.get('/ra/candidatos', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   try {
     const permitirInterno = podeVerInterno(req);
@@ -286,7 +298,7 @@ router.get('/ra/candidatos', async (req, res) => {
 });
 
 router.get('/ra/candidatos/verificar-nome', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   const nome = String(req.query.nome ?? '').trim();
   const excludeId = req.query.excludeId ? Number(req.query.excludeId) : null;
@@ -301,7 +313,7 @@ router.get('/ra/candidatos/verificar-nome', async (req, res) => {
 });
 
 router.get('/ra/candidatos/verificar-cpf', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   const cpf = String(req.query.cpf ?? '').replace(/\D/g, '');
   const excludeId = req.query.excludeId ? Number(req.query.excludeId) : null;
@@ -320,7 +332,7 @@ router.get('/ra/candidatos/verificar-cpf', async (req, res) => {
 });
 
 router.get('/ra/candidatos/verificar-email', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   const email = String(req.query.email ?? '').trim();
   const excludeId = req.query.excludeId ? Number(req.query.excludeId) : null;
@@ -339,7 +351,7 @@ router.get('/ra/candidatos/verificar-email', async (req, res) => {
 });
 
 router.get('/ra/candidatos/buscar', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   const q = String(req.query.q ?? '').trim();
   if (q.length < 2) return res.json([]);
@@ -357,7 +369,7 @@ router.get('/ra/candidatos/buscar', async (req, res) => {
 });
 
 router.get('/ra/candidatos/:id', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   try {
     const candidato = await buscarCandidatoPorId(req.params.id);
@@ -391,7 +403,7 @@ router.get('/ra/candidatos/:id', async (req, res) => {
 });
 
 router.post('/ra/candidatos/:id/tornar-hibrido', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_criar', 'beneficios.cooperados']);
   if (!usuario) return;
   try {
     const resultado = await tornarCandidatoHibrido(req.params.id, {
@@ -406,7 +418,7 @@ router.post('/ra/candidatos/:id/tornar-hibrido', async (req, res) => {
 });
 
 router.get('/ra/candidatos/:id/historico-notas', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   try {
     const lista = await listarHistoricoNotas(req.params.id);
@@ -418,7 +430,7 @@ router.get('/ra/candidatos/:id/historico-notas', async (req, res) => {
 });
 
 router.get('/ra/candidatos/:id/historico-desligamentos', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra', 'beneficios']);
   if (!usuario) return;
   try {
     const lista = await listarHistoricoDesligamentos(req.params.id);
@@ -431,7 +443,7 @@ router.get('/ra/candidatos/:id/historico-desligamentos', async (req, res) => {
 
 // Verificador de acesso restrito à avaliação de notas (exclusivo para Administrador e Enfermeira)
 function verificarAcessoAvaliacao(req, res) {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_avaliar', 'beneficios.cooperados']);
   if (!usuario) return null;
   const tipo = String(usuario.tipoUsuario ?? req.headers['x-usuario-tipo'] ?? '').toLowerCase();
   if (tipo !== 'administrador' && tipo !== 'enfermeira' && tipo !== 'enfermeiro') {
@@ -442,7 +454,7 @@ function verificarAcessoAvaliacao(req, res) {
 }
 
 router.post('/ra/candidatos', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_criar']);
   if (!usuario) return;
   const { nome, cpf, email, telefone, whatsapp, cooperativa, tipo_contratacao, observacoes, latitude, longitude, qualificacoes, qualificacao_ids } = req.body ?? {};
   if (!nome || !cpf) {
@@ -478,7 +490,7 @@ router.post('/ra/candidatos', async (req, res) => {
 });
 
 router.put('/ra/candidatos/:id', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_criar', 'beneficios.cooperados']);
   if (!usuario) return;
   const { nome, email, telefone, whatsapp, cooperativa, tipo_contratacao, observacoes, latitude, longitude, qualificacoes, qualificacao_ids } = req.body ?? {};
   if (!nome) {
@@ -510,7 +522,7 @@ router.put('/ra/candidatos/:id', async (req, res) => {
 
 
 router.patch('/ra/candidatos/:id/tipo-contratacao', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_criar', 'beneficios.cooperados']);
   if (!usuario) return;
   const { tipo_contratacao } = req.body ?? {};
   const tipo = tipo_contratacao === 'interno' ? 'interno' : 'externo';
@@ -527,7 +539,7 @@ router.patch('/ra/candidatos/:id/tipo-contratacao', async (req, res) => {
 // Avaliação de Prova / Inserção de Nota
 // Para cooperados que já possuem nota registrada (status = 1), apenas Administrador pode alterar.
 router.post('/ra/candidatos/:id/avaliar', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_avaliar', 'beneficios.cooperados']);
   if (!usuario) return;
   const { nota, observacao } = req.body ?? {};
   if (nota === undefined || nota === null || nota === '') {
@@ -563,7 +575,7 @@ router.post('/ra/candidatos/:id/avaliar', async (req, res) => {
 
 // Aprovação de Pré-cadastro
 router.patch('/ra/candidatos/:id/aprovar', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_avaliar', 'beneficios.cooperados']);
   if (!usuario) return;
   const { observacao } = req.body ?? {};
   try {
@@ -577,7 +589,7 @@ router.patch('/ra/candidatos/:id/aprovar', async (req, res) => {
 
 // Reprovação de Pré-cadastro
 router.patch('/ra/candidatos/:id/reprovar', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_avaliar', 'beneficios.cooperados']);
   if (!usuario) return;
   const { motivo, observacao } = req.body ?? {};
   try {
@@ -590,7 +602,7 @@ router.patch('/ra/candidatos/:id/reprovar', async (req, res) => {
 });
 
 router.patch('/ra/candidatos/:id/inativar', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_inativar', 'beneficios.cooperados']);
   if (!usuario) return;
   const { motivo } = req.body ?? {};
   try {
@@ -603,7 +615,7 @@ router.patch('/ra/candidatos/:id/inativar', async (req, res) => {
 });
 
 router.patch('/ra/candidatos/:id/desligar', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_inativar', 'beneficios.cooperados']);
   if (!usuario) return;
   const { motivo, data_desligamento, tipo_desligamento } = req.body ?? {};
   try {
@@ -623,7 +635,7 @@ router.patch('/ra/candidatos/:id/desligar', async (req, res) => {
 });
 
 router.post('/ra/candidatos/:id/desligar', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_inativar', 'beneficios.cooperados']);
   if (!usuario) return;
   const { motivo, data_desligamento, tipo_desligamento } = req.body ?? {};
   try {
@@ -643,7 +655,7 @@ router.post('/ra/candidatos/:id/desligar', async (req, res) => {
 });
 
 router.patch('/ra/candidatos/:id/reativar', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.candidatos_inativar', 'beneficios.cooperados']);
   if (!usuario) return;
   try {
     await reativarCandidato(req.params.id, { usuarioId: usuario.id, usuarioNome: usuario.nome });
@@ -655,8 +667,12 @@ router.patch('/ra/candidatos/:id/reativar', async (req, res) => {
 });
 
 router.delete('/ra/candidatos/:id', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra']);
   if (!usuario) return;
+  // Exclusão permanente: só Administrador
+  if (obterTipo(req) !== 'administrador') {
+    return res.status(403).json({ erro: 'Somente o Administrador pode excluir um cooperado permanentemente.' });
+  }
   try {
     await excluirCandidato(req.params.id, { usuarioId: usuario.id, usuarioNome: usuario.nome });
     res.json({ ok: true });
@@ -669,7 +685,7 @@ router.delete('/ra/candidatos/:id', async (req, res) => {
 // ── Vagas (leitura do Parâmetro com filtro de Tomador e Status) ───────────────
 
 router.get('/ra/vagas', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.vagas_visualizar', 'beneficios']);
   if (!usuario) return;
   try {
     const { empresaId, tomador, cargo, cooperativa, status } = req.query;
@@ -683,7 +699,7 @@ router.get('/ra/vagas', async (req, res) => {
 
 // Fechamento com status "Candidato Encontrado": vincula o candidato e fecha a vaga.
 router.post('/ra/vagas/:id/fechar-candidato-encontrado', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.vagas_visualizar']);
   if (!usuario) return;
   const { candidatoId, dataInicio, motivo } = req.body ?? {};
   const idCand = Number(candidatoId);
@@ -709,7 +725,7 @@ router.post('/ra/vagas/:id/fechar-candidato-encontrado', async (req, res) => {
 });
 
 router.patch('/ra/vagas/:id/ativacao', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.vagas_visualizar']);
   if (!usuario) return;
   const { ativa, motivo } = req.body ?? {};
   if (typeof ativa !== 'boolean') {
@@ -732,7 +748,7 @@ router.patch('/ra/vagas/:id/ativacao', async (req, res) => {
 });
 
 router.get('/ra/vagas/:id/alocacoes', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['ra.vagas_visualizar', 'beneficios']);
   if (!usuario) return;
   try {
     const alocacoes = await listarAlocacoesPorVaga(req.params.id);
@@ -746,7 +762,7 @@ router.get('/ra/vagas/:id/alocacoes', async (req, res) => {
 // ── Alocações ─────────────────────────────────────────────────────────────────
 
 router.post('/ra/vagas/:id/alocar', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['beneficios.alocar', 'ra.vagas_visualizar']);
   if (!usuario) return;
   const { candidatoId, unidadeId, empresaId, dataInicio, observacoes } = req.body ?? {};
   if (!candidatoId || !unidadeId || !empresaId || !dataInicio) {
@@ -765,7 +781,7 @@ router.post('/ra/vagas/:id/alocar', async (req, res) => {
 });
 
 router.patch('/ra/alocacoes/:id/encerrar', async (req, res) => {
-  const usuario = verificarAcesso(req, res);
+  const usuario = verificar(req, res, ['beneficios.encerrar_alocacao']);
   if (!usuario) return;
   const { dataFim, observacoes } = req.body ?? {};
   try {

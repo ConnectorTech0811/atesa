@@ -8,6 +8,7 @@ import { restringirPorPerfil } from '../backend/shared/src/restricoesPerfil.js';
 import authRoutes    from '../backend/usuarios-service/src/routes/auth.js';
 import usuariosRoutes from '../backend/usuarios-service/src/routes/usuarios.js';
 import gruposRoutes  from '../backend/usuarios-service/src/routes/grupos.js';
+import { permissoesEfetivasUsuario } from '../backend/usuarios-service/src/repositories/gruposRepository.js';
 import regioesRoutes from '../backend/regioes-service/src/routes/regioes.js';
 
 // empresas-service: cadastro de empresas + ocorrências
@@ -102,8 +103,31 @@ app.use('/api', apiLimiter);
 
 // ── Identidade ────────────────────────────────────────────────────────────────
 
+// Permissões atuais do usuário (2026-12-01). Antes vinham só do token, gerado no login: quando o
+// administrador mudava uma permissão (ou a regra de grupos mudou), a tela, que lê as permissões
+// atuais, mostrava o módulo e o servidor, com o token antigo, respondia 403 ("Erro ao carregar...").
+// Cache curto por instância para não consultar o banco a cada requisição.
+const CACHE_PERMISSOES_MS = 30 * 1000;
+const cachePermissoes = new Map();
+
+async function permissoesAtuais(usuario) {
+  const id = Number(usuario.id);
+  const agora = Date.now();
+  const emCache = cachePermissoes.get(id);
+  if (emCache && agora - emCache.em < CACHE_PERMISSOES_MS) return emCache.permissoes;
+  try {
+    const permissoes = await permissoesEfetivasUsuario(id);
+    if (cachePermissoes.size > 500) cachePermissoes.clear();
+    cachePermissoes.set(id, { permissoes, em: agora });
+    return permissoes;
+  } catch (err) {
+    console.warn('[permissoes] usando as do token:', err.code || err.message);
+    return usuario.permissoes || {};
+  }
+}
+
 // Injeta identidade do usuario logado para manter compatibilidade com os servicos
-function injetarIdentidade(req, res, next) {
+async function injetarIdentidade(req, res, next) {
   // Nunca confiar em permissões/e-mail enviados pelo cliente
   delete req.headers['x-usuario-permissoes'];
   delete req.headers['x-usuario-email'];
@@ -114,8 +138,10 @@ function injetarIdentidade(req, res, next) {
     if (req.usuario.regiaoId) {
       req.headers['x-usuario-regiao-id'] = String(req.usuario.regiaoId);
     }
-    // Mesmo comportamento do gateway: sem isto, as permissões de "Permissões e Grupos"
-    // não chegavam aos serviços em produção
+    // Administrador tem tudo; demais: permissões atuais (Permissões e Grupos), não as do login
+    if (!['administrador', 'cooperado'].includes(req.usuario.tipoUsuario) && req.usuario.id) {
+      req.usuario.permissoes = await permissoesAtuais(req.usuario);
+    }
     if (req.usuario.permissoes) {
       req.headers['x-usuario-permissoes'] = encodeURIComponent(JSON.stringify(req.usuario.permissoes));
     }

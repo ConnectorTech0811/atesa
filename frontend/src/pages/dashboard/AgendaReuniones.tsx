@@ -259,7 +259,10 @@ const AgendaReuniones: React.FC = () => {
                         value={r.status}
                         onChange={(e) => handleStatus(r.id, e.target.value as StatusReuniao)}
                       >
-                        {(Object.keys(ROTULO_STATUS_REUNIAO) as StatusReuniao[]).map((s) => (
+                        {/* "Cancelada" exige agenda.cancelar (mesma regra do servidor) */}
+                        {(Object.keys(ROTULO_STATUS_REUNIAO) as StatusReuniao[])
+                          .filter((s) => s !== 'cancelada' || r.status === 'cancelada' || temPermissao('agenda.cancelar'))
+                          .map((s) => (
                           <option key={s} value={s}>{ROTULO_STATUS_REUNIAO[s]}</option>
                         ))}
                       </select>

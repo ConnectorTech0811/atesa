@@ -46,8 +46,10 @@ function injetarIdentidade(proxyReq, req) {
     if (req.usuario.regiaoId) {
       proxyReq.setHeader('X-Usuario-Regiao-Id', String(req.usuario.regiaoId));
     }
-    if (req.usuario.permissoes) {
-      proxyReq.setHeader('X-Usuario-Permissoes', encodeURIComponent(JSON.stringify(req.usuario.permissoes)));
+    // Permissões atuais (carregadas em carregarPermissoesAtuais), igual ao api/index.js da Vercel
+    const permissoes = req.permissoesAtuais ?? req.usuario.permissoes;
+    if (permissoes) {
+      proxyReq.setHeader('X-Usuario-Permissoes', encodeURIComponent(JSON.stringify(permissoes)));
     }
     if (req.usuario.email) {
       proxyReq.setHeader('X-Usuario-Email', encodeURIComponent(req.usuario.email));
@@ -80,8 +82,31 @@ app.use(
   })
 );
 
+// Permissões atuais do usuário (2026-12-01): mesma regra do api/index.js (produção). O token do login
+// guarda as permissões daquele momento; sem isto, mudanças em Permissões e Grupos só valiam após novo login.
+const cachePermissoes = new Map();
+async function carregarPermissoesAtuais(req, _res, next) {
+  const u = req.usuario;
+  if (!u?.id || ['administrador', 'cooperado'].includes(u.tipoUsuario)) return next();
+  const emCache = cachePermissoes.get(u.id);
+  if (emCache && Date.now() - emCache.em < 30000) { req.permissoesAtuais = emCache.permissoes; return next(); }
+  try {
+    const r = await fetch(`${config.servicos.usuarios}/usuarios/${u.id}/permissoes-efetivas`, {
+      headers: { 'x-usuario-id': String(u.id), 'x-usuario-tipo': u.tipoUsuario, 'x-usuario-nome': encodeURIComponent(u.nome ?? '') },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (r.ok) {
+      req.permissoesAtuais = await r.json();
+      cachePermissoes.set(u.id, { permissoes: req.permissoesAtuais, em: Date.now() });
+    }
+  } catch {
+    // mantém as permissões do token
+  }
+  next();
+}
+
 // Perfis com acesso restrito (ex.: Escalista) só alcançam as rotas liberadas para eles
-app.use('/api', verificarTokenOpcional, restringirPorPerfil);
+app.use('/api', verificarTokenOpcional, restringirPorPerfil, carregarPermissoesAtuais);
 
 // Rotas protegidas - exigem token válido
 app.use(

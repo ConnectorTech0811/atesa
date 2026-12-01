@@ -228,18 +228,18 @@ export async function buscarEmpresaCompletaPorId(id) {
   return linhas[0] ?? null;
 }
 
-/** Edição completa pelo Cadastro de Empresas (todos os dados do cadastro; executivo e status não mudam). */
+/** Grava os dados da empresa (a rota já mesclou com os valores atuais); o executivo não muda. */
 export async function atualizarEmpresa(id, dados) {
   await pool.query(
     `UPDATE empresas SET
        consultor_nome = ?, nome_empresa = ?, nome_empresa_normalizado = ?, cnpj = ?, cpf = ?, cep = ?, rua = ?, numero = ?,
        complemento = ?, bairro = ?, cidade = ?, uf = ?, email_empresa = ?, telefone_empresa = ?, whatsapp = ?,
-       representante = ?, data_primeiro_contato = ?, atualizado_em = NOW()
+       representante = ?, data_primeiro_contato = ?, status = COALESCE(?, status), atualizado_em = NOW()
      WHERE id = ?`,
     [dados.consultorNome ?? null, dados.nomeEmpresa, normalizarTexto(dados.nomeEmpresa), dados.cnpj ?? null, dados.cpf ?? null,
      dados.cep ?? null, dados.rua ?? null, dados.numero ?? null, dados.complemento ?? null, dados.bairro ?? null,
      dados.cidade ?? null, dados.uf ?? null, dados.emailEmpresa, dados.telefoneEmpresa ?? null, dados.whatsapp ?? null,
-     dados.representante ?? null, dados.dataPrimeiroContato || null, id]
+     dados.representante ?? null, dados.dataPrimeiroContato || null, dados.status ?? null, id]
   );
 }
 

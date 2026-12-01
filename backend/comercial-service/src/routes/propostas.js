@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { pool } from '../config/database.js';
 import { obterUsuarioAutenticado } from '../../../shared/src/auth.js';
+import { exigirPermissao } from '../../../shared/src/permissoes.js';
+
 import { enviarEmail as enviarEmailShared, enviarEmailInstitucional } from '../../../shared/src/email.js';
 
 const router = Router();
@@ -39,7 +41,7 @@ router.get('/empresas/:id/propostas', async (req, res) => {
   }
 });
 
-router.post('/empresas/:id/propostas', async (req, res) => {
+router.post('/empresas/:id/propostas', exigirPermissao('executivo.proposta'), async (req, res) => {
   const usuario = obterUsuarioAutenticado(req);
   if (!usuario) return res.status(401).json({ erro: 'Usuário não autenticado.' });
 

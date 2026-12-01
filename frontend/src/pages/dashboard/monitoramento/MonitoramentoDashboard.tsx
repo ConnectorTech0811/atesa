@@ -10,10 +10,11 @@ import {
 } from '../../../api/monitoramentoApi';
 import { formatarCPF } from '../../../utils/formatters';
 
+// Atalhos opcionais: ausentes quando a aba/ficha de destino não está liberada em Permissões e Grupos
 interface Props {
-  onVisualizarCooperado: (candidatoId: number) => void;
-  onIrParaCooperados: () => void;
-  onIrParaApontamentos: () => void;
+  onVisualizarCooperado?: (candidatoId: number) => void;
+  onIrParaCooperados?: () => void;
+  onIrParaApontamentos?: () => void;
 }
 
 export const MonitoramentoDashboard: React.FC<Props> = ({
@@ -321,9 +322,11 @@ export const MonitoramentoDashboard: React.FC<Props> = ({
               </svg>
               Cooperados Acompanhados
             </h3>
-            <button type="button" className="btn-action-view" onClick={onIrParaCooperados}>
-              Ver Todos ({cards.totalCooperadosAtivos})
-            </button>
+            {onIrParaCooperados && (
+              <button type="button" className="btn-action-view" onClick={onIrParaCooperados}>
+                Ver Todos ({cards.totalCooperadosAtivos})
+              </button>
+            )}
           </div>
 
           <div className="table-responsive">
@@ -370,13 +373,15 @@ export const MonitoramentoDashboard: React.FC<Props> = ({
                         )}
                       </td>
                       <td>
-                        <button
-                          type="button"
-                          className="btn-action-view"
-                          onClick={() => onVisualizarCooperado(coop.id)}
-                        >
-                          Ver Ponto
-                        </button>
+                        {onVisualizarCooperado && (
+                          <button
+                            type="button"
+                            className="btn-action-view"
+                            onClick={() => onVisualizarCooperado(coop.id)}
+                          >
+                            Ver Ponto
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -396,9 +401,11 @@ export const MonitoramentoDashboard: React.FC<Props> = ({
               </svg>
               Últimos Apontamentos
             </h3>
-            <button type="button" className="btn-action-view" onClick={onIrParaApontamentos}>
-              Ver Todos ({cards.totalApontamentos})
-            </button>
+            {onIrParaApontamentos && (
+              <button type="button" className="btn-action-view" onClick={onIrParaApontamentos}>
+                Ver Todos ({cards.totalApontamentos})
+              </button>
+            )}
           </div>
 
           <div className="table-responsive">

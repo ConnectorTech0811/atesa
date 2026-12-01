@@ -3,7 +3,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
 import multer from 'multer';
-import { criarVerificadorAcesso } from '../../../shared/src/auth.js';
+import { obterUsuarioAutenticado } from '../../../shared/src/auth.js';
+import { temPermissao } from '../../../shared/src/permissoes.js';
 import {
   emitirConviteCooperado,
   emitirTokenCooperado,
@@ -48,12 +49,20 @@ const UPLOADS_DIR = IS_SERVERLESS
 if (!IS_SERVERLESS && !fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 const router = Router();
-const verificarAcesso = criarVerificadorAcesso(
-  ['administrador', 'ra', 'beneficios', 'supervisao', 'faturamento', 'financeiro'],
-  'Benefícios',
-  'beneficios'
-);
-
+// Permissões e Grupos (2026-12-01): cada rota exige ao menos uma das funcionalidades.
+// O RA usa alertas e o catálogo de qualificações daqui, por isso essas rotas aceitam também o RA.
+function verificar(req, res, funcionalidades) {
+  const usuario = obterUsuarioAutenticado(req);
+  if (!usuario) {
+    res.status(401).json({ erro: 'Usuário não identificado.' });
+    return false;
+  }
+  if (!funcionalidades.some((f) => temPermissao(req, f))) {
+    res.status(403).json({ erro: 'Seu usuário não tem permissão para esta ação (Permissões e Grupos).' });
+    return false;
+  }
+  return usuario;
+}
 
 // ── Multer (Armazena em memória para persistência direta no banco de dados MySQL) ──
 const upload = multer({
@@ -73,7 +82,7 @@ const ROTULO_TIPO_DOC = {
 
 // ── Dados Sensíveis ───────────────────────────────────────────────────────────
 router.get('/candidatos/:id/dados-sensiveis', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados']); if (!u) return;
   try {
     const c = await buscarCandidatoPorId(req.params.id);
     const temAcessoInterno = podeVerInterno(req);
@@ -94,7 +103,7 @@ router.get('/candidatos/:id/dados-sensiveis', async (req, res) => {
 });
 
 router.put('/candidatos/:id/dados-sensiveis', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados']); if (!u) return;
   try {
     const c = await buscarCandidatoPorId(req.params.id);
     if (!c) return res.status(404).json({ erro: 'Candidato não encontrado.' });
@@ -108,7 +117,7 @@ router.put('/candidatos/:id/dados-sensiveis', async (req, res) => {
 
 // ── Dados Bancários ───────────────────────────────────────────────────────────
 router.get('/candidatos/:id/dados-bancarios', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados']); if (!u) return;
   try {
     const c = await buscarCandidatoPorId(req.params.id);
     const temAcessoInterno = podeVerInterno(req);
@@ -121,7 +130,7 @@ router.get('/candidatos/:id/dados-bancarios', async (req, res) => {
 });
 
 router.put('/candidatos/:id/dados-bancarios', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados']); if (!u) return;
   try {
     const c = await buscarCandidatoPorId(req.params.id);
     if (!c) return res.status(404).json({ erro: 'Candidato não encontrado.' });
@@ -164,7 +173,7 @@ function enviarArquivoDocumento(res, doc) {
 }
 
 router.get('/candidatos/:id/documentos', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados', 'beneficios.documentos']); if (!u) return;
   try {
     const c = await buscarCandidatoPorId(req.params.id);
     const temAcessoInterno = podeVerInterno(req);
@@ -190,7 +199,7 @@ router.post('/candidatos/:id/documentos', (req, res, next) => {
     next();
   });
 }, async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.documentos']); if (!u) return;
   if (!req.file) return res.status(400).json({ erro: 'Nenhum arquivo enviado.' });
   const { tipo } = req.body;
   if (!tipo) return res.status(400).json({ erro: 'Campo "tipo" é obrigatório.' });
@@ -223,7 +232,7 @@ router.post('/candidatos/:id/documentos', (req, res, next) => {
 
 // Usuário interno: mesmas permissões da listagem de documentos do cooperado
 router.get(['/documentos/:id/download', '/api/beneficios/documentos/:id/download'], async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios', 'ra']); if (!u) return;
   try {
     const doc = await obterDocumento(req.params.id);
     if (!doc) return res.status(404).json({ erro: 'Documento não encontrado.' });
@@ -254,7 +263,7 @@ router.get('/portal/documentos/:id/download', exigirSessaoCooperado, async (req,
 });
 
 router.patch('/documentos/:id/validar', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.documentos']); if (!u) return;
   try {
     const doc = await obterDocumento(req.params.id);
     if (!doc) return res.status(404).json({ erro: 'Documento não encontrado.' });
@@ -269,7 +278,7 @@ router.patch('/documentos/:id/validar', async (req, res) => {
 });
 
 router.patch('/documentos/:id/rejeitar', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.documentos']); if (!u) return;
   const { motivo } = req.body;
   if (!motivo) return res.status(400).json({ erro: 'Motivo da rejeição é obrigatório.' });
   try {
@@ -286,7 +295,7 @@ router.patch('/documentos/:id/rejeitar', async (req, res) => {
 });
 
 router.delete('/documentos/:id', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.documentos']); if (!u) return;
   try {
     const doc = await obterDocumento(req.params.id);
     if (!doc) return res.status(404).json({ erro: 'Documento não encontrado.' });
@@ -303,7 +312,7 @@ router.delete('/documentos/:id', async (req, res) => {
 
 // ── Descontos ─────────────────────────────────────────────────────────────────
 router.get('/candidatos/:id/descontos', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados', 'beneficios.descontos']); if (!u) return;
   try {
     const c = await buscarCandidatoPorId(req.params.id);
     const temAcessoInterno = podeVerInterno(req);
@@ -330,7 +339,7 @@ router.get('/candidatos/:id/descontos', async (req, res) => {
 });
 
 router.put('/candidatos/:id/descontos', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.descontos']); if (!u) return;
   try {
     const ant = await obterDescontos(req.params.id);
     await salvarDescontos(req.params.id, req.body ?? {});
@@ -340,7 +349,7 @@ router.put('/candidatos/:id/descontos', async (req, res) => {
 });
 
 router.get('/alertas', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.alertas', 'ra']); if (!u) return;
   try {
     const filtro = {};
     if (req.query.lido !== undefined) filtro.lido = req.query.lido === '1' || req.query.lido === 'true';
@@ -352,20 +361,20 @@ router.get('/alertas', async (req, res) => {
 });
 
 router.patch('/alertas/:id/lido', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.alertas', 'ra']); if (!u) return;
   try { await marcarAlertaLido(req.params.id); res.json({ ok: true }); }
   catch (e) { res.status(500).json({ erro: 'Erro ao marcar alerta.' }); }
 });
 
 router.patch('/alertas/marcar-todos-lidos', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.alertas', 'ra']); if (!u) return;
   try { await marcarTodosLidos(); res.json({ ok: true }); }
   catch (e) { res.status(500).json({ erro: 'Erro ao marcar alertas.' }); }
 });
 
 // ── Auditoria ─────────────────────────────────────────────────────────────────
 router.get('/candidatos/:id/auditoria', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados']); if (!u) return;
   try {
     const limite = Math.min(Number(req.query.limite ?? 100), 500);
     res.json(await listarAuditoria(req.params.id, { limite }));
@@ -374,13 +383,13 @@ router.get('/candidatos/:id/auditoria', async (req, res) => {
 
 // ── Qualificações — Catálogo ──────────────────────────────────────────────────
 router.get('/qualificacoes', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios', 'ra']); if (!u) return;
   try { res.json(await listarQualificacoesCatalogo()); }
   catch (e) { console.error(e); res.status(500).json({ erro: 'Erro ao listar qualificações.' }); }
 });
 
 router.post('/qualificacoes', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados', 'ra.candidatos_criar']); if (!u) return;
   const { nome, categoria } = req.body;
   if (!nome) return res.status(400).json({ erro: 'Nome é obrigatório.' });
   try {
@@ -394,13 +403,13 @@ router.post('/qualificacoes', async (req, res) => {
 
 // ── Qualificações — Por Candidato ─────────────────────────────────────────────
 router.get('/candidatos/:id/qualificacoes', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios', 'ra']); if (!u) return;
   try { res.json(await obterQualificacoesCandidato(req.params.id)); }
   catch (e) { console.error(e); res.status(500).json({ erro: 'Erro ao obter qualificações.' }); }
 });
 
 router.put('/candidatos/:id/qualificacoes', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados', 'ra.candidatos_criar']); if (!u) return;
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Boolean) : [];
   try {
     await salvarQualificacoesCandidato(req.params.id, ids);
@@ -411,13 +420,13 @@ router.put('/candidatos/:id/qualificacoes', async (req, res) => {
 
 // ── Cotas Mensais ─────────────────────────────────────────────────────────────
 router.get('/candidatos/:id/cotas-mensais', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados', 'beneficios.descontos']); if (!u) return;
   try { res.json(await listarCotasMensais(req.params.id)); }
   catch (e) { console.error(e); res.status(500).json({ erro: 'Erro ao listar cotas.' }); }
 });
 
 router.post('/candidatos/:id/cotas-mensais', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.descontos']); if (!u) return;
   const { descricao, tipo, valor, totalParcelas, recorrente, observacao } = req.body;
   if (!descricao || valor === undefined) return res.status(400).json({ erro: 'descricao e valor são obrigatórios.' });
   try {
@@ -428,20 +437,20 @@ router.post('/candidatos/:id/cotas-mensais', async (req, res) => {
 });
 
 router.put('/cotas-mensais/:id', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.descontos']); if (!u) return;
   try { await atualizarCotaMensal(req.params.id, req.body); res.json({ ok: true }); }
   catch (e) { console.error(e); res.status(500).json({ erro: 'Erro ao atualizar cota.' }); }
 });
 
 router.delete('/cotas-mensais/:id', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.descontos']); if (!u) return;
   try { await removerCotaMensal(req.params.id); res.json({ ok: true }); }
   catch (e) { console.error(e); res.status(500).json({ erro: 'Erro ao remover cota.' }); }
 });
 
 // ── WhatsApp ──────────────────────────────────────────────────────────────────
 router.post('/candidatos/:id/notificar-whatsapp', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.whatsapp']); if (!u) return;
   try {
     const c = await buscarCandidatoPorId(req.params.id);
     if (!c) return res.status(404).json({ erro: 'Candidato não encontrado.' });
@@ -505,7 +514,7 @@ router.post('/candidatos/:id/notificar-whatsapp', async (req, res) => {
 
 // ── Desligamento ─────────────────────────────────────────────────────────────
 router.post('/candidatos/:id/desligar', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['ra.candidatos_inativar', 'beneficios.cooperados']); if (!u) return;
   try {
     const c = await buscarCandidatoPorId(req.params.id);
     if (!c) return res.status(404).json({ erro: 'Candidato não encontrado.' });
@@ -542,7 +551,7 @@ function extrairIpCliente(req) {
 
 // ── Proposta de Adesão & Homologação 100% ─────────────────────────────────────
 router.get('/candidatos/:id/proposta-adesao', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados']); if (!u) return;
   try {
     const proposta = await obterPropostaAdesao(req.params.id);
     const contatos = await obterContatosEmergencia(req.params.id);
@@ -554,7 +563,7 @@ router.get('/candidatos/:id/proposta-adesao', async (req, res) => {
 });
 
 router.post('/candidatos/:id/homologar-100', async (req, res) => {
-  const u = verificarAcesso(req, res); if (!u) return;
+  const u = verificar(req, res, ['beneficios.cooperados']); if (!u) return;
   try {
     const c = await buscarCandidatoPorId(req.params.id);
     if (!c) return res.status(404).json({ erro: 'Candidato não encontrado.' });

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useToast } from '../../components/ToastContext';
 import { IonButton, IonModal } from '@ionic/react';
 import { useAuth } from '../../auth/AuthContext';
+import { usePermissoes } from '../../auth/PermissoesContext';
 import { Empresa } from '../../api/empresasApi';
 import { carregarTaxas } from '../../api/taxasApi';
 import CustoPorFuncaoSimulator, { FuncaoCalculada, VALOR_PADRAO_VR_DIARIO, VALOR_PADRAO_VT_UNITARIO } from '../../components/CustoPorFuncaoSimulator';
@@ -800,6 +801,18 @@ const PainelExecutivo: React.FC = () => {
   const { showToast } = useToast();
   const { usuario } = useAuth();
   const isAdmin = usuario?.perfil === 'administrador';
+  // Ações do painel conforme Permissões e Grupos (o servidor aplica a mesma regra)
+  const { temPermissao } = usePermissoes();
+  const podeTrabalhos = temPermissao('executivo.trabalhos');
+  const podeContatos = temPermissao('executivo.contatos');
+  const podeProposta = temPermissao('executivo.proposta');
+  const podeParametros = temPermissao('executivo.parametros');
+  const podeEditarEmpresa = temPermissao('executivo.editar_empresa');
+  const podeAgendar = temPermissao('agenda.criar');
+  const podeStatusReuniao = temPermissao('agenda.status');
+  const SEM_PERMISSAO = 'Sem permissão para esta ação em Permissões e Grupos';
+  const tituloSemPermissao = (pode: boolean) => (pode ? undefined : SEM_PERMISSAO);
+  const podeEditarProposta = (status: StatusTrabalho) => podeProposta && STATUS_PERMITE_EDICAO_PROPOSTA.includes(status);
   const [empresas, setEmpresas] = useState<Empresa[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarregamento, setErroCarregamento] = useState('');
@@ -1049,7 +1062,8 @@ const PainelExecutivo: React.FC = () => {
       };
       const atualizada = await atualizarDadosEmpresa(empresaSelecionada.id, payload);
       setEmpresaSelecionada(atualizada);
-      setEmpresas((prev) => prev.map((e) => (e.id === atualizada.id ? atualizada : e)));
+      // Mantém campos calculados da listagem (ex.: tem_alerta) que a resposta do PUT não traz
+      setEmpresas((prev) => prev.map((e) => (e.id === atualizada.id ? { ...e, ...atualizada } : e)));
       setSucessoDados(true);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao salvar dados.');
@@ -1823,9 +1837,11 @@ const PainelExecutivo: React.FC = () => {
                     </div>
                   )}
                 </div>
-                <button className="btn-secundario" style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }} onClick={() => {
-                  iniciarGeracaoProposta(empresa, null, 'enviar');
-                }} title="Enviar proposta por e-mail"><IconMail size={13} />Proposta</button>
+                {podeProposta && (
+                  <button className="btn-secundario" style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }} onClick={() => {
+                    iniciarGeracaoProposta(empresa, null, 'enviar');
+                  }} title="Enviar proposta por e-mail"><IconMail size={13} />Proposta</button>
+                )}
               </div>
             </div>
           ))}
@@ -1961,7 +1977,7 @@ const PainelExecutivo: React.FC = () => {
                         🗑️ Excluir Empresa Definitivamente
                       </IonButton>
                     )}
-                    <IonButton shape="round" color="secondary" onClick={handleSalvarDados} disabled={salvandoDados}>
+                    <IonButton shape="round" color="secondary" onClick={handleSalvarDados} disabled={salvandoDados || !podeEditarEmpresa} title={tituloSemPermissao(podeEditarEmpresa)}>
                       {salvandoDados ? 'Salvando...' : 'Salvar dados'}
                     </IonButton>
                   </div>
@@ -1973,7 +1989,7 @@ const PainelExecutivo: React.FC = () => {
                 <div style={{ marginTop: 16 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                     <span className="form-section-title" style={{ margin: 0, border: 'none', padding: 0 }}>Processos</span>
-                    <button className="btn-secundario" onClick={() => setMostrarFormTrabalho((v) => !v)}>+ Novo</button>
+                    <button className="btn-secundario" onClick={() => setMostrarFormTrabalho((v) => !v)} disabled={!podeTrabalhos} title={tituloSemPermissao(podeTrabalhos)}>+ Novo</button>
                   </div>
 
                   {mostrarFormTrabalho && (
@@ -1983,7 +1999,7 @@ const PainelExecutivo: React.FC = () => {
                         <input className="form-input" value={novoTituloTrabalho} onChange={(e) => setNovoTituloTrabalho(e.target.value)} placeholder="Ex: Contratação de 5 cooperados — Produção" />
                       </div>
                       <div style={{ display: 'flex', gap: 8 }}>
-                        <IonButton size="small" shape="round" color="secondary" onClick={handleCriarTrabalho}>Criar</IonButton>
+                        <IonButton size="small" shape="round" color="secondary" onClick={handleCriarTrabalho} disabled={!podeTrabalhos}>Criar</IonButton>
                         <IonButton size="small" shape="round" fill="outline" onClick={() => setMostrarFormTrabalho(false)}>Cancelar</IonButton>
                       </div>
                     </div>
@@ -2006,6 +2022,8 @@ const PainelExecutivo: React.FC = () => {
                             style={{ width: 'auto', height: 32, fontSize: 12, padding: '0 8px' }}
                             value={trabalho.status}
                             onClick={(e) => e.stopPropagation()}
+                            disabled={!podeTrabalhos}
+                            title={tituloSemPermissao(podeTrabalhos)}
                             onChange={(e) => handleAlterarStatusTrabalho(trabalho, e.target.value as StatusTrabalho)}
                           >
                             {(Object.keys(ROTULO_STATUS_TRABALHO) as StatusTrabalho[]).map((s) => (
@@ -2054,7 +2072,7 @@ const PainelExecutivo: React.FC = () => {
                                 <label>Observações</label>
                                 <textarea className="form-input form-textarea" rows={2} value={novoContato.observacoes} onChange={(e) => setNovoContato((p) => ({ ...p, observacoes: e.target.value }))} />
                               </div>
-                              <IonButton size="small" shape="round" color="secondary" onClick={confirmarAdicionarContato}>Registrar</IonButton>
+                              <IonButton size="small" shape="round" color="secondary" onClick={confirmarAdicionarContato} disabled={!podeContatos} title={tituloSemPermissao(podeContatos)}>Registrar</IonButton>
 
                               {alertaNegocioFechado && (
                                 <div style={{ background: '#e8f5e9', border: '1px solid #4a9e4f', borderRadius: 8, padding: '10px 14px', marginTop: 10, fontSize: 13, color: '#2e7d32' }}>
@@ -2129,7 +2147,7 @@ const PainelExecutivo: React.FC = () => {
                               </div>
 
                               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
-                                <IonButton size="small" shape="round" color="secondary" onClick={() => handleSalvarParametros(trabalho.id)} disabled={salvandoParam}>
+                                <IonButton size="small" shape="round" color="secondary" onClick={() => handleSalvarParametros(trabalho.id)} disabled={salvandoParam || !podeParametros} title={tituloSemPermissao(podeParametros)}>
                                   {salvandoParam ? 'Salvando...' : 'Salvar parâmetros'}
                                 </IonButton>
                               </div>
@@ -2147,15 +2165,16 @@ const PainelExecutivo: React.FC = () => {
                                   )}
                                 </div>
                                 <div style={{ display: 'flex', gap: 8 }}>
-                                  {STATUS_PERMITE_EDICAO_PROPOSTA.includes(trabalho.status) && (
+                                  {podeEditarProposta(trabalho.status) && (
                                     <IonButton size="small" shape="round" color="secondary" onClick={handleSalvarProposta} disabled={salvandoProposta}>
                                       {salvandoProposta ? 'Salvando...' : 'Salvar'}
                                     </IonButton>
                                   )}
-                                  <IonButton size="small" shape="round" fill="outline" color="secondary" onClick={() => handleImprimirProposta(trabalho)}>
+                                  <IonButton size="small" shape="round" fill="outline" color="secondary" onClick={() => handleImprimirProposta(trabalho)} disabled={!podeProposta} title={tituloSemPermissao(podeProposta)}>
                                     <IconPrint size={14} style={{ marginRight: 5 }} />Imprimir / PDF
                                   </IonButton>
                                   <IonButton size="small" shape="round" fill="outline" color="secondary"
+                                    disabled={!podeProposta} title={tituloSemPermissao(podeProposta)}
                                     onClick={() => {
                                       setTrabalhoParaGerar(trabalho);
                                       setAcaoGerar('enviar');
@@ -2190,7 +2209,7 @@ const PainelExecutivo: React.FC = () => {
                                 taxas={taxasParaSimulador}
                                 cargosDisponiveis={cargosCoop}
                                 modo="proposta"
-                                onAdicionarFuncao={STATUS_PERMITE_EDICAO_PROPOSTA.includes(trabalho.status) ? handleAdicionarFuncaoDoSimulador : undefined}
+                                onAdicionarFuncao={podeEditarProposta(trabalho.status) ? handleAdicionarFuncaoDoSimulador : undefined}
                               />
 
                               {/* Funções Incluídas na Proposta */}
@@ -2310,7 +2329,7 @@ const PainelExecutivo: React.FC = () => {
                                             <span style={{ fontSize: 11, color: '#888', fontWeight: 400, marginLeft: 8 }}>(R$ {d.totalVaga.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/vaga)</span>
                                           </div>
                                         </div>
-                                        {STATUS_PERMITE_EDICAO_PROPOSTA.includes(trabalho.status) && (
+                                        {podeEditarProposta(trabalho.status) && (
                                           <div style={{ display: 'flex', gap: 4, marginLeft: 12 }}>
                                             <button style={{ background: '#e8f0fe', border: 'none', borderRadius: 4, padding: '4px 10px', fontSize: 12, cursor: 'pointer', color: '#1565c0' }} onClick={() => setEditandoAtividade({ ...a })}>Editar</button>
                                             <button style={{ background: '#fce4ec', border: 'none', borderRadius: 4, padding: '4px 10px', fontSize: 12, cursor: 'pointer', color: '#c62828' }} onClick={() => handleRemoverAtividade(a.id)}>Remover</button>
@@ -2422,7 +2441,7 @@ const PainelExecutivo: React.FC = () => {
                 <div style={{ marginTop: 16 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                     <span className="form-section-title" style={{ margin: 0, border: 'none', padding: 0 }}>Reuniões agendadas</span>
-                    <button className="btn-secundario" onClick={() => setMostrarFormReuniao((v) => !v)}>+ Agendar</button>
+                    <button className="btn-secundario" onClick={() => setMostrarFormReuniao((v) => !v)} disabled={!podeAgendar} title={tituloSemPermissao(podeAgendar)}>+ Agendar</button>
                   </div>
 
                   {mostrarFormReuniao && (
@@ -2468,7 +2487,7 @@ const PainelExecutivo: React.FC = () => {
                         <textarea className="form-input form-textarea" rows={2} value={novaReuniao.observacoes} onChange={(e) => setNovaReuniao((p) => ({ ...p, observacoes: e.target.value }))} />
                       </div>
                       <div style={{ display: 'flex', gap: 8 }}>
-                        <IonButton size="small" shape="round" color="secondary" onClick={handleAgendarReuniao}>Agendar</IonButton>
+                        <IonButton size="small" shape="round" color="secondary" onClick={handleAgendarReuniao} disabled={!podeAgendar}>Agendar</IonButton>
                         <IonButton size="small" shape="round" fill="outline" onClick={() => setMostrarFormReuniao(false)}>Cancelar</IonButton>
                       </div>
                     </div>
@@ -2490,6 +2509,8 @@ const PainelExecutivo: React.FC = () => {
                             className="form-input"
                             style={{ width: 'auto', height: 30, fontSize: 12, padding: '0 6px' }}
                             value={r.status}
+                            disabled={!podeStatusReuniao}
+                            title={tituloSemPermissao(podeStatusReuniao)}
                             onChange={(e) => handleAlterarStatusReuniao(r.id, e.target.value as StatusReuniao)}
                           >
                             {(Object.keys(ROTULO_STATUS_REUNIAO) as StatusReuniao[]).map((s) => (
@@ -2752,7 +2773,7 @@ const PainelExecutivo: React.FC = () => {
                   >
                     <IconEye size={16} /> Pré-visualizar
                   </button>
-                  <IonButton style={{ flex: 1 }} shape="round" color="secondary" onClick={handleEnviarProposta} disabled={enviandoProposta}>
+                  <IonButton style={{ flex: 1 }} shape="round" color="secondary" onClick={handleEnviarProposta} disabled={enviandoProposta || !podeProposta}>
                     {enviandoProposta ? 'Enviando...' : <><IconMail size={15} style={{ marginRight: 6 }} />Enviar Proposta</>}
                   </IonButton>
                 </div>
@@ -3013,7 +3034,7 @@ const PainelExecutivo: React.FC = () => {
               </div>
               <div className="modal-acoes">
                 <IonButton fill="outline" shape="round" onClick={() => setShowModal(false)}>Fechar</IonButton>
-                <IonButton shape="round" color="secondary" onClick={handleSalvarDados} disabled={salvandoDados}>
+                <IonButton shape="round" color="secondary" onClick={handleSalvarDados} disabled={salvandoDados || !podeEditarEmpresa} title={tituloSemPermissao(podeEditarEmpresa)}>
                   {salvandoDados ? 'Salvando...' : 'Salvar dados'}
                 </IonButton>
               </div>
@@ -3025,7 +3046,7 @@ const PainelExecutivo: React.FC = () => {
             <div style={{ marginTop: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <span className="form-section-title" style={{ margin: 0, border: 'none', padding: 0 }}>Processos</span>
-                <button className="btn-secundario" onClick={() => setMostrarFormTrabalho((v) => !v)}>+ Novo</button>
+                <button className="btn-secundario" onClick={() => setMostrarFormTrabalho((v) => !v)} disabled={!podeTrabalhos} title={tituloSemPermissao(podeTrabalhos)}>+ Novo</button>
               </div>
 
               {mostrarFormTrabalho && (
@@ -3035,7 +3056,7 @@ const PainelExecutivo: React.FC = () => {
                     <input className="form-input" value={novoTituloTrabalho} onChange={(e) => setNovoTituloTrabalho(e.target.value)} placeholder="Ex: Contratação de 5 cooperados — Produção" />
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <IonButton size="small" shape="round" color="secondary" onClick={handleCriarTrabalho}>Criar</IonButton>
+                    <IonButton size="small" shape="round" color="secondary" onClick={handleCriarTrabalho} disabled={!podeTrabalhos}>Criar</IonButton>
                     <IonButton size="small" shape="round" fill="outline" onClick={() => setMostrarFormTrabalho(false)}>Cancelar</IonButton>
                   </div>
                 </div>
@@ -3058,6 +3079,8 @@ const PainelExecutivo: React.FC = () => {
                         style={{ width: 'auto', height: 32, fontSize: 12, padding: '0 8px' }}
                         value={trabalho.status}
                         onClick={(e) => e.stopPropagation()}
+                        disabled={!podeTrabalhos}
+                        title={tituloSemPermissao(podeTrabalhos)}
                         onChange={(e) => handleAlterarStatusTrabalho(trabalho, e.target.value as StatusTrabalho)}
                       >
                         {(Object.keys(ROTULO_STATUS_TRABALHO) as StatusTrabalho[]).map((s) => (
@@ -3107,7 +3130,7 @@ const PainelExecutivo: React.FC = () => {
                             <label>Observações</label>
                             <textarea className="form-input form-textarea" rows={2} value={novoContato.observacoes} onChange={(e) => setNovoContato((p) => ({ ...p, observacoes: e.target.value }))} />
                           </div>
-                          <IonButton size="small" shape="round" color="secondary" onClick={confirmarAdicionarContato}>Registrar</IonButton>
+                          <IonButton size="small" shape="round" color="secondary" onClick={confirmarAdicionarContato} disabled={!podeContatos} title={tituloSemPermissao(podeContatos)}>Registrar</IonButton>
 
                           {alertaNegocioFechado && (
                             <div style={{ background: '#e8f5e9', border: '1px solid #4a9e4f', borderRadius: 8, padding: '10px 14px', marginTop: 10, fontSize: 13, color: '#2e7d32' }}>
@@ -3188,7 +3211,7 @@ const PainelExecutivo: React.FC = () => {
                           </div>
 
                           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
-                            <IonButton size="small" shape="round" color="secondary" onClick={() => handleSalvarParametros(trabalho.id)} disabled={salvandoParam}>
+                            <IonButton size="small" shape="round" color="secondary" onClick={() => handleSalvarParametros(trabalho.id)} disabled={salvandoParam || !podeParametros} title={tituloSemPermissao(podeParametros)}>
                               {salvandoParam ? 'Salvando...' : 'Salvar parâmetros'}
                             </IonButton>
                           </div>
@@ -3208,15 +3231,16 @@ const PainelExecutivo: React.FC = () => {
                               )}
                             </div>
                             <div style={{ display: 'flex', gap: 8 }}>
-                              {STATUS_PERMITE_EDICAO_PROPOSTA.includes(trabalho.status) && (
+                              {podeEditarProposta(trabalho.status) && (
                                 <IonButton size="small" shape="round" color="secondary" onClick={handleSalvarProposta} disabled={salvandoProposta}>
                                   {salvandoProposta ? 'Salvando...' : 'Salvar'}
                                 </IonButton>
                               )}
-                              <IonButton size="small" shape="round" fill="outline" color="secondary" onClick={() => handleImprimirProposta(trabalho)}>
+                              <IonButton size="small" shape="round" fill="outline" color="secondary" onClick={() => handleImprimirProposta(trabalho)} disabled={!podeProposta} title={tituloSemPermissao(podeProposta)}>
                                 🖨️ Imprimir / PDF
                               </IonButton>
                               <IonButton size="small" shape="round" fill="outline" color="secondary"
+                                disabled={!podeProposta} title={tituloSemPermissao(podeProposta)}
                                 onClick={() => {
                                   setTrabalhoParaGerar(trabalho);
                                   setAcaoGerar('enviar');
@@ -3253,7 +3277,7 @@ const PainelExecutivo: React.FC = () => {
                             taxas={taxasParaSimulador}
                             cargosDisponiveis={cargosCoop}
                             modo="proposta"
-                            onAdicionarFuncao={STATUS_PERMITE_EDICAO_PROPOSTA.includes(trabalho.status) ? handleAdicionarFuncaoDoSimulador : undefined}
+                            onAdicionarFuncao={podeEditarProposta(trabalho.status) ? handleAdicionarFuncaoDoSimulador : undefined}
                           />
 
                           {/* Funções Incluídas na Proposta */}
@@ -3351,7 +3375,7 @@ const PainelExecutivo: React.FC = () => {
                                         <span style={{ fontSize: 11, color: '#888', fontWeight: 400, marginLeft: 8 }}>(R$ {d.totalVaga.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/vaga)</span>
                                       </div>
                                     </div>
-                                    {STATUS_PERMITE_EDICAO_PROPOSTA.includes(trabalho.status) && (
+                                    {podeEditarProposta(trabalho.status) && (
                                       <div style={{ display: 'flex', gap: 4, marginLeft: 12 }}>
                                         <button style={{ background: '#e8f0fe', border: 'none', borderRadius: 4, padding: '4px 10px', fontSize: 12, cursor: 'pointer', color: '#1565c0' }} onClick={() => setEditandoAtividade({ ...a })}>Editar</button>
                                         <button style={{ background: '#fce4ec', border: 'none', borderRadius: 4, padding: '4px 10px', fontSize: 12, cursor: 'pointer', color: '#c62828' }} onClick={() => handleRemoverAtividade(a.id)}>Remover</button>
@@ -3469,7 +3493,7 @@ const PainelExecutivo: React.FC = () => {
             <div style={{ marginTop: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <span className="form-section-title" style={{ margin: 0, border: 'none', padding: 0 }}>Reuniões agendadas</span>
-                <button className="btn-secundario" onClick={() => setMostrarFormReuniao((v) => !v)}>+ Agendar</button>
+                <button className="btn-secundario" onClick={() => setMostrarFormReuniao((v) => !v)} disabled={!podeAgendar} title={tituloSemPermissao(podeAgendar)}>+ Agendar</button>
               </div>
 
               {mostrarFormReuniao && (
@@ -3515,7 +3539,7 @@ const PainelExecutivo: React.FC = () => {
                     <textarea className="form-input form-textarea" rows={2} value={novaReuniao.observacoes} onChange={(e) => setNovaReuniao((p) => ({ ...p, observacoes: e.target.value }))} />
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <IonButton size="small" shape="round" color="secondary" onClick={handleAgendarReuniao}>Agendar</IonButton>
+                    <IonButton size="small" shape="round" color="secondary" onClick={handleAgendarReuniao} disabled={!podeAgendar}>Agendar</IonButton>
                     <IonButton size="small" shape="round" fill="outline" onClick={() => setMostrarFormReuniao(false)}>Cancelar</IonButton>
                   </div>
                 </div>
@@ -3537,6 +3561,8 @@ const PainelExecutivo: React.FC = () => {
                         className="form-input"
                         style={{ width: 'auto', height: 30, fontSize: 12, padding: '0 6px' }}
                         value={r.status}
+                        disabled={!podeStatusReuniao}
+                        title={tituloSemPermissao(podeStatusReuniao)}
                         onChange={(e) => handleAlterarStatusReuniao(r.id, e.target.value as StatusReuniao)}
                       >
                         {(Object.keys(ROTULO_STATUS_REUNIAO) as StatusReuniao[]).map((s) => (
