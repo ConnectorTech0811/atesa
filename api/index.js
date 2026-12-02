@@ -212,7 +212,12 @@ app.use((err, req, res, next) => {
   // Tratamento resiliente para exaustão temporária de conexões com o MySQL
   if (
     errCode === 'ER_USER_LIMIT_REACHED' ||
+    errCode === 'ER_TOO_MANY_USER_CONNECTIONS' ||
     errCode === 'ER_CON_COUNT_ERROR' ||
+    // Banco inacessível (2026-12-02): responde 503 rápido em vez de estourar o tempo da Vercel
+    errCode === 'ETIMEDOUT' ||
+    errCode === 'ECONNREFUSED' ||
+    errCode === 'PROTOCOL_CONNECTION_LOST' ||
     errMsg.includes('max_user_connections') ||
     errMsg.includes('Too many connections')
   ) {

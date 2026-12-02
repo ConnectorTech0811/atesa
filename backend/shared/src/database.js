@@ -14,6 +14,12 @@ const isServerless = !!process.env.VERCEL;
 const LIMITE_PADRAO = isServerless ? 3 : 2;
 const limiteConexoes = Math.max(1, Number(process.env.DB_CONNECTION_LIMIT) || LIMITE_PADRAO);
 
+// Na Vercel a função é cortada em 15 s (vercel.json). Com o banco fora (2026-12-02), 10 s de conexão
+// × 5 tentativas passava disso e o usuário via FUNCTION_INVOCATION_TIMEOUT em vez do 503.
+// Lá: conexão em 4 s, no máximo 2 tentativas e sem repetir timeout de conexão (falha em ~4–8 s).
+const TENTATIVAS = isServerless ? 2 : 5;
+const CONNECT_TIMEOUT_MS = isServerless ? 4000 : 10000;
+
 /**
  * Detecta se o erro retornado pelo MySQL é transitório / por limite de conexões simultâneas.
  */
@@ -27,7 +33,7 @@ function isRetryableDbError(err) {
     code === 'ER_CON_COUNT_ERROR' ||
     code === 'PROTOCOL_CONNECTION_LOST' ||
     code === 'ECONNRESET' ||
-    code === 'ETIMEDOUT' ||
+    (code === 'ETIMEDOUT' && !isServerless) ||
     message.includes('max_user_connections') ||
     message.includes('Too many connections') ||
     message.includes('Connection lost') ||
@@ -41,7 +47,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * Executa uma operação no pool com retentativas automáticas e backoff exponencial com jitter
  * em caso de exaustão transitória de conexões no MySQL.
  */
-async function executeWithRetry(operation, maxAttempts = 5, label = 'DB') {
+async function executeWithRetry(operation, maxAttempts = TENTATIVAS, label = 'DB') {
   let attempt = 0;
   while (true) {
     attempt++;
@@ -85,7 +91,7 @@ export function getDatabasePool(env) {
       idleTimeout: 3000,
       enableKeepAlive: true,
       keepAliveInitialDelay: 5000,
-      connectTimeout: 10000,
+      connectTimeout: CONNECT_TIMEOUT_MS,
     });
 
     // Proxy para interceptar chamadas a query, execute e getConnection com auto-retry
@@ -93,17 +99,17 @@ export function getDatabasePool(env) {
       get(target, prop, receiver) {
         if (prop === 'query') {
           return function (...args) {
-            return executeWithRetry(() => target.query(...args), 5, 'pool.query');
+            return executeWithRetry(() => target.query(...args), TENTATIVAS, 'pool.query');
           };
         }
         if (prop === 'execute') {
           return function (...args) {
-            return executeWithRetry(() => target.execute(...args), 5, 'pool.execute');
+            return executeWithRetry(() => target.execute(...args), TENTATIVAS, 'pool.execute');
           };
         }
         if (prop === 'getConnection') {
           return function (...args) {
-            return executeWithRetry(() => target.getConnection(), 5, 'pool.getConnection');
+            return executeWithRetry(() => target.getConnection(), TENTATIVAS, 'pool.getConnection');
           };
         }
         const val = Reflect.get(target, prop, receiver);
