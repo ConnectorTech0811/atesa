@@ -295,7 +295,6 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
                 <th>Aceite</th>
                 <th>Entrada</th>
                 <th>Refeição</th>
-                <th>Pausa</th>
                 <th>Saída</th>
                 <th>Status</th>
                 <th>Última Alteração</th>
@@ -305,13 +304,13 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
             <tbody>
               {carregando ? (
                 <tr>
-                  <td colSpan={11} style={{ textAlign: 'center', padding: 36, color: '#64748b' }}>
+                  <td colSpan={10} style={{ textAlign: 'center', padding: 36, color: '#64748b' }}>
                     Carregando apontamentos...
                   </td>
                 </tr>
               ) : jornadas.length === 0 ? (
                 <tr>
-                  <td colSpan={11}>
+                  <td colSpan={10}>
                     <div className="empty-state-box">
                       <svg className="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
                         <circle cx="11" cy="11" r="8" />
@@ -367,7 +366,6 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
                       <td><Batida ap={l.deslocamento} linha={l} /></td>
                       <td><Batida ap={l.entrada} linha={l} /></td>
                       <td><Intervalos lista={l.refeicoes} linha={l} /></td>
-                      <td><Intervalos lista={l.pausas} linha={l} /></td>
                       <td><Batida ap={l.saida} linha={l} /></td>
                       <td>
                         {ajustada ? (
