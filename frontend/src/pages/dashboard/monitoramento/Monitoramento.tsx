@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { usePermissoes } from '../../../auth/PermissoesContext';
+import { useAuth } from '../../../auth/AuthContext';
+import { podeVerApontamentos } from '../../../auth/acessoApontamentos';
+import MonitoramentoAjuste from './MonitoramentoAjuste';
 import './Monitoramento.css';
 import MonitoramentoDashboard from './MonitoramentoDashboard';
 import MonitoramentoCooperados from './MonitoramentoCooperados';
@@ -11,17 +14,22 @@ import MonitoramentoApontamentos, { FiltroApontamentos } from './MonitoramentoAp
 
 // Apontamentos (consulta, ajustes e complementos) ficam só aqui desde 2026-11-27; relatórios, regras e
 // fechamento continuam no menu Supervisão (Supervisao.tsx), cujo "Ver ajustes pendentes" abre esta aba filtrada.
-export type AbaMonitoramento = 'dashboard' | 'cooperados' | 'apontamentos' | 'jornadas' | 'logs';
+// Ajuste (2026-12-03): ajustes em massa por cooperado e dia, sem mexer no layout da aba Apontamentos.
+export type AbaMonitoramento = 'dashboard' | 'cooperados' | 'apontamentos' | 'ajuste' | 'jornadas' | 'logs';
 
 export const Monitoramento: React.FC = () => {
   const location = useLocation<{ filtroApontamentos?: FiltroApontamentos } | undefined>();
   const filtroInicial = location.state?.filtroApontamentos;
   const { temPermissao } = usePermissoes();
+  const { usuario } = useAuth();
+  // Apontamentos e Ajuste: só perfis Supervisão / Supervisão Adm (e Administrador), além do item (2026-12-03)
+  const verApontamentos = podeVerApontamentos(usuario?.perfil, temPermissao);
   // Cada aba depende do seu item em Permissões e Grupos (mesma regra do servidor)
   const abaVisivel: Record<AbaMonitoramento, boolean> = {
     dashboard: temPermissao('monitoramento.dashboard'),
     cooperados: temPermissao('monitoramento.cooperados'),
-    apontamentos: temPermissao('monitoramento.apontamentos'),
+    apontamentos: verApontamentos,
+    ajuste: verApontamentos,
     jornadas: temPermissao('monitoramento.jornadas'),
     logs: temPermissao('monitoramento.logs'),
   };
@@ -115,6 +123,20 @@ export const Monitoramento: React.FC = () => {
               </button>
             )}
 
+            {abaVisivel.ajuste && (
+              <button
+                type="button"
+                className={`monitoramento-tab-btn ${abaAtiva === 'ajuste' ? 'active' : ''}`}
+                onClick={() => setAbaAtiva('ajuste')}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+                </svg>
+                Ajuste
+              </button>
+            )}
+
             {abaVisivel.jornadas && (
               <button
                 type="button"
@@ -171,6 +193,8 @@ export const Monitoramento: React.FC = () => {
               onVisualizarCooperado={handleVisualizarCooperado}
             />
           )}
+
+          {abaAtiva === 'ajuste' && <MonitoramentoAjuste />}
 
           {abaAtiva === 'jornadas' && <MonitoramentoJornadas />}
 

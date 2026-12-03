@@ -21,6 +21,7 @@ const TIPOS_VALIDOS = [
   'ra',
   'beneficios',
   'supervisao',
+  'supervisao_adm',
   'faturamento',
   'financeiro',
   'suporte',

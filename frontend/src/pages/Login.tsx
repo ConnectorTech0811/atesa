@@ -54,6 +54,7 @@ const PAGINA_INICIAL_POR_PERFIL: Record<string, string> = {
   beneficios: '/dashboard/beneficios',
   // Mesma página inicial do DashboardLayout (PAGINA_INICIAL_POR_PERFIL)
   supervisao: '/dashboard/monitoramento',
+  supervisao_adm: '/dashboard/monitoramento',
   faturamento: '/dashboard/empresas',
   financeiro: '/dashboard/taxas',
   suporte: '/dashboard/usuarios',

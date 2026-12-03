@@ -476,7 +476,8 @@ const Beneficios: React.FC = () => {
   const carregarVagas = useCallback(async () => {
     setCarregandoVagas(true);
     try {
-      const lista = await listarVagasRA();
+      // Abertas + fechadas no RA que ainda têm cooperado alocado (ex.: fechada com "Candidato Encontrado")
+      const lista = await listarVagasRA({ status: 'beneficios' });
       setVagas(lista);
       setVagaSel((prev) => {
         if (!prev && lista.length > 0) return lista[0];
@@ -727,6 +728,29 @@ const Beneficios: React.FC = () => {
     { id: 'desligamento', label: 'Desligamento', icon: <IconAlert size={14} /> },
     { id: 'whatsapp', label: 'WhatsApp', icon: <IconBell size={14} /> },
   ];
+
+  const vagasFiltradas = useMemo(() => vagas.filter((v) => {
+    if (buscaVaga) {
+      const q = buscaVaga.toLowerCase();
+      const match =
+        v.cargo.toLowerCase().includes(q) ||
+        (v.cbo && v.cbo.toLowerCase().includes(q)) ||
+        v.nome_empresa.toLowerCase().includes(q) ||
+        v.nome_unidade.toLowerCase().includes(q);
+      if (!match) return false;
+    }
+    if (filtroTomadorVaga && v.nome_empresa !== filtroTomadorVaga) return false;
+    const livres = v.vagas_livres ?? Math.max(0, v.total_vagas - (v.ocupadas ?? 0));
+    if (filtroStatusVaga === 'livres' && livres <= 0) return false;
+    if (filtroStatusVaga === 'lotadas' && livres > 0) return false;
+    return true;
+  }), [vagas, buscaVaga, filtroTomadorVaga, filtroStatusVaga]);
+
+  // O detalhe sempre mostra uma vaga da lista filtrada (antes ficava a vaga de outra empresa aberta)
+  useEffect(() => {
+    if (vagaSel && !vagasFiltradas.some((v) => v.id === vagaSel.id)) setVagaSel(vagasFiltradas[0] ?? null);
+    else if (!vagaSel && vagasFiltradas.length > 0) setVagaSel(vagasFiltradas[0]);
+  }, [vagasFiltradas, vagaSel]);
 
   const alertasFiltrados = useMemo(() => {
     return alertas.filter((a) => {
@@ -1468,25 +1492,7 @@ const Beneficios: React.FC = () => {
               )}
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 600, overflowY: 'auto' }}>
-                {vagas
-                  .filter((v) => {
-                    if (buscaVaga) {
-                      const q = buscaVaga.toLowerCase();
-                      const match =
-                        v.cargo.toLowerCase().includes(q) ||
-                        (v.cbo && v.cbo.toLowerCase().includes(q)) ||
-                        v.nome_empresa.toLowerCase().includes(q) ||
-                        v.nome_unidade.toLowerCase().includes(q);
-                      if (!match) return false;
-                    }
-                    if (filtroTomadorVaga && v.nome_empresa !== filtroTomadorVaga) {
-                      return false;
-                    }
-                    const livres = v.vagas_livres ?? Math.max(0, v.total_vagas - (v.ocupadas ?? 0));
-                    if (filtroStatusVaga === 'livres' && livres <= 0) return false;
-                    if (filtroStatusVaga === 'lotadas' && livres > 0) return false;
-                    return true;
-                  })
+                {vagasFiltradas
                   .map((vaga) => {
                     const sel = vagaSel?.id === vaga.id;
                     const livres = vaga.vagas_livres ?? Math.max(0, vaga.total_vagas - (vaga.ocupadas ?? 0));
@@ -1509,6 +1515,7 @@ const Beneficios: React.FC = () => {
                             <strong style={{ fontSize: 14, color: sel ? '#1b5e20' : '#222' }}>{vaga.cargo}</strong>
                             {vaga.cbo && <span style={{ fontSize: 11, color: '#777', marginLeft: 6 }}>CBO: {vaga.cbo}</span>}
                           </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
                           <span
                             style={{
                               fontSize: 10,
@@ -1521,6 +1528,12 @@ const Beneficios: React.FC = () => {
                           >
                             {livres > 0 ? `${livres} livre${livres > 1 ? 's' : ''}` : 'Lotada'}
                           </span>
+                          {!Number(vaga.ativa) && (
+                            <span title="Vaga fechada no RA; o cooperado vinculado continua alocado" style={{ fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 8, background: '#eceff1', color: '#455a64' }}>
+                              Fechada no RA
+                            </span>
+                          )}
+                          </div>
                         </div>
 
                         <div style={{ fontSize: 12, color: '#555', marginTop: 4 }}>
@@ -1570,12 +1583,14 @@ const Beneficios: React.FC = () => {
                           shape="round"
                           color="secondary"
                           onClick={abrirModalAlocar}
-                          disabled={(vagaSel.vagas_livres ?? (vagaSel.total_vagas - (vagaSel.ocupadas ?? 0))) <= 0}
+                          disabled={!Number(vagaSel.ativa) || (vagaSel.vagas_livres ?? (vagaSel.total_vagas - (vagaSel.ocupadas ?? 0))) <= 0}
                         >
                           + Alocar cooperado
                         </IonButton>
                       )}
-                      {(vagaSel.vagas_livres ?? (vagaSel.total_vagas - (vagaSel.ocupadas ?? 0))) <= 0 && (
+                      {!Number(vagaSel.ativa) ? (
+                        <span style={{ fontSize: 11, color: '#455a64' }}>Vaga fechada no RA</span>
+                      ) : (vagaSel.vagas_livres ?? (vagaSel.total_vagas - (vagaSel.ocupadas ?? 0))) <= 0 && (
                         <span style={{ fontSize: 11, color: '#c62828' }}>Vaga sem posições livres</span>
                       )}
                     </div>

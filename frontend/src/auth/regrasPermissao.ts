@@ -19,6 +19,7 @@ export const MODULOS_PADRAO: Record<string, string[]> = {
   ra: ['ra', 'parametro'],
   beneficios: ['beneficios', 'esocial', 'parametro'],
   supervisao: ['monitoramento', 'agenda', 'empresas', 'parametro'],
+  supervisao_adm: ['monitoramento', 'agenda', 'empresas', 'parametro'],
   faturamento: ['empresas', 'taxas', 'esocial_fechamento', 'parametro'],
   financeiro: ['taxas', 'financeiro', 'parametro'],
   suporte: ['usuarios', 'empresas', 'executivo', 'agenda', 'permissoes', 'parametro', 'ra', 'beneficios', 'esocial', 'esocial_folha', 'esocial_fechamento', 'monitoramento', 'taxas', 'financeiro'],

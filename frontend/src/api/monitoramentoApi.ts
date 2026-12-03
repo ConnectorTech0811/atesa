@@ -417,3 +417,29 @@ export function obterRelatorioGeralSupervisao(filtros: { empresaId?: number; vag
 export function listarLogsAuditoriaMonitoramento(filtros: FiltrosLogs = {}): Promise<LogAuditoria[]> {
   return apiGet<LogAuditoria[]>(`/supervisao/logs${buildQuery(filtros)}`);
 }
+
+// ── Ajuste de apontamentos por dia (aba Ajuste do Monitoramento, 2026-12-03) ─
+export interface StatusAjusteDia { valor: string; rotulo: string }
+export interface CooperadoAjuste { id: number; nome: string; matricula: string | null; clientes: string | null; dias_ajustados: number }
+export interface AjusteDia { data: string; status: string; observacao: string | null; usuario_nome: string | null; usuario_perfil: string | null; atualizado_em: string }
+export interface EscalaDiaAjuste { data: string; hora_inicio: string; hora_fim: string; status: string }
+
+export function listarStatusAjuste(): Promise<StatusAjusteDia[]> {
+  return apiGet<StatusAjusteDia[]>('/supervisao/ajuste/status');
+}
+
+export function listarCooperadosAjuste(filtros: { competencia: string; empresaId?: number | ''; busca?: string }): Promise<CooperadoAjuste[]> {
+  return apiGet<CooperadoAjuste[]>(`/supervisao/ajuste/cooperados${buildQuery(filtros)}`);
+}
+
+export function obterDiasAjuste(candidatoId: number, competencia: string): Promise<{ ajustes: AjusteDia[]; escalas: EscalaDiaAjuste[] }> {
+  return apiGet(`/supervisao/ajuste/dias${buildQuery({ candidatoId, competencia })}`);
+}
+
+export function aplicarAjusteDias(dados: { candidatoIds: number[]; datas: string[]; status: string; observacao?: string }): Promise<{ ok: boolean; dias: number }> {
+  return apiPost('/supervisao/ajuste/aplicar', dados);
+}
+
+export function removerAjusteDias(dados: { candidatoIds: number[]; datas: string[] }): Promise<{ ok: boolean; removidos: number }> {
+  return apiPost('/supervisao/ajuste/remover', dados);
+}

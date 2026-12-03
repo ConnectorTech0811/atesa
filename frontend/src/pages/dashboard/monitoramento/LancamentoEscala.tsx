@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './LancamentoEscala.css';
 import { useToast } from '../../../components/ToastContext';
+import { useAuth } from '../../../auth/AuthContext';
+import { usePermissoes } from '../../../auth/PermissoesContext';
+import { podeEditarApontamentos } from '../../../auth/acessoApontamentos';
 import { dataLocalISO, formatarDataBR, parseDataHoraServidor } from '../../../utils/formatters';
 import { rotuloTipoUsuario, TipoUsuario } from '../../../api/usuariosApi';
 import {
@@ -13,6 +16,7 @@ import {
   atualizarEscala,
   criarEscala,
   excluirEscala,
+  excluirEscalasEmLote,
   listarVinculosVagas,
   VinculoVaga,
   listarEscalas,
@@ -200,6 +204,14 @@ export const LancamentoEscala: React.FC<{
   onNovoPaciente: (empresaId: number | null) => void;
 }> = ({ opcoes, pacientes, onNovoPaciente }) => {
   const { showToast } = useToast();
+  const { usuario } = useAuth();
+  // Escalista (2026-12-03): plantão retroativo não é alterado, excluído nem trocado; incluir continua liberado
+  const ehEscalista = usuario?.perfil === 'escalista';
+  const { temPermissao } = usePermissoes();
+  const podeEditarApontamento = podeEditarApontamentos(usuario?.perfil, temPermissao);
+  const bloqueadoParaEscalista = (e: Escala) => ehEscalista && String(e.data).slice(0, 10) < dataLocalISO();
+  const [selecionadas, setSelecionadas] = useState<Set<number>>(new Set());
+  const [excluindoLote, setExcluindoLote] = useState(false);
 
   // Período e horário
   const [tipo, setTipo] = useState<TipoLancamento>('todos');
@@ -557,6 +569,40 @@ export const LancamentoEscala: React.FC<{
     }
   };
 
+  const alternarSelecao = (id: number) => setSelecionadas((prev) => {
+    const n = new Set(prev);
+    if (n.has(id)) n.delete(id); else n.add(id);
+    return n;
+  });
+
+  const excluirSelecionadas = async () => {
+    const lista = escalas.filter((e) => selecionadas.has(e.id));
+    if (!lista.length) return;
+    if (!window.confirm(`Excluir ${lista.length} plantão(ões) selecionado(s)? Esta ação não pode ser desfeita.`)) return;
+    setExcluindoLote(true);
+    try {
+      const r = await excluirEscalasEmLote(lista.map((e) => e.id));
+      if (editando && r.excluidas.includes(editando.id)) limparFormulario();
+      if (r.falhas.length) {
+        const porId = new Map(lista.map((e) => [e.id, e]));
+        const detalhe = r.falhas.slice(0, 3).map((f) => {
+          const e = porId.get(f.id);
+          return `${e ? `${formatarDataBR(e.data)} ${e.cooperado_nome}` : `#${f.id}`}: ${f.erro}`;
+        }).join(' · ');
+        showToast(`${r.excluidas.length} excluído(s); ${r.falhas.length} não excluído(s). ${detalhe}`, r.excluidas.length ? 'warning' : 'error');
+        setSelecionadas(new Set(r.falhas.map((f) => f.id)));
+      } else {
+        showToast(`${r.excluidas.length} plantão(ões) excluído(s).`, 'success');
+        setSelecionadas(new Set());
+      }
+      carregarLista();
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao excluir os plantões.', 'error');
+    } finally {
+      setExcluindoLote(false);
+    }
+  };
+
   // ── Lista ──
   const listaFiltrada = useMemo(() => {
     const b = buscaLista.trim().toLowerCase();
@@ -568,6 +614,16 @@ export const LancamentoEscala: React.FC<{
   const totalPaginas = Math.max(1, Math.ceil(listaFiltrada.length / POR_PAGINA));
   const paginaAtual = Math.min(pagina, totalPaginas);
   const linhas = listaFiltrada.slice((paginaAtual - 1) * POR_PAGINA, paginaAtual * POR_PAGINA);
+  const linhasSelecionaveis = linhas.filter((e) => !bloqueadoParaEscalista(e));
+  // A seleção só guarda plantões que continuam na lista filtrada (evita excluir o que não está à vista)
+  useEffect(() => {
+    setSelecionadas((prev) => {
+      if (!prev.size) return prev;
+      const visiveis = new Set(listaFiltrada.map((e) => e.id));
+      const n = new Set([...prev].filter((id) => visiveis.has(id)));
+      return n.size === prev.size ? prev : n;
+    });
+  }, [listaFiltrada]);
 
   const resumo = useMemo(() => {
     const validas = escalas.filter((e) => e.status !== 'cancelada');
@@ -907,6 +963,11 @@ export const LancamentoEscala: React.FC<{
             <button type="button" className="esc-btn esc-btn-secundario esc-btn-sm" onClick={exportar} disabled={listaFiltrada.length === 0}>
               <Ico d={IcoDownload} size={16} /> Exportar
             </button>
+            {selecionadas.size > 0 && (
+              <button type="button" className="esc-btn esc-btn-sm esc-btn-excluir-lote" onClick={excluirSelecionadas} disabled={excluindoLote}>
+                <Ico d={IcoLixeira} size={16} /> {excluindoLote ? 'Excluindo...' : `Excluir selecionados (${selecionadas.size})`}
+              </button>
+            )}
           </div>
         </div>
         <div className="esc-resumo">
@@ -917,6 +978,18 @@ export const LancamentoEscala: React.FC<{
           <table className="esc-tabela">
             <thead>
               <tr>
+                <th style={{ width: 32, textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Selecionar todos os plantões da página"
+                    checked={linhasSelecionaveis.length > 0 && linhasSelecionaveis.every((e) => selecionadas.has(e.id))}
+                    onChange={(ev) => setSelecionadas((prev) => {
+                      const n = new Set(prev);
+                      linhasSelecionaveis.forEach((e) => (ev.target.checked ? n.add(e.id) : n.delete(e.id)));
+                      return n;
+                    })}
+                  />
+                </th>
                 <th>Data</th><th>Horário</th><th>Profissional</th><th>Nome do Cliente</th><th>Atividade Exercida</th>
                 <th>Tipo Plantão</th><th>Paciente / Local</th><th>Situação</th>
                 <th>Aceite</th><th>Entrada</th><th>Refeição</th><th>Pausa</th><th>Saída</th><th>Status</th><th>Última Alteração</th>
@@ -925,15 +998,25 @@ export const LancamentoEscala: React.FC<{
             </thead>
             <tbody>
               {carregando && escalas.length === 0 ? (
-                <tr><td colSpan={16} className="esc-vazio">Carregando...</td></tr>
+                <tr><td colSpan={17} className="esc-vazio">Carregando...</td></tr>
               ) : linhas.length === 0 ? (
-                <tr><td colSpan={16} className="esc-vazio">Nenhum plantão lançado no período.</td></tr>
+                <tr><td colSpan={17} className="esc-vazio">Nenhum plantão lançado no período.</td></tr>
               ) : linhas.map((e) => {
                 const j = jornadaPorEscala.get(e.id);
                 const st = statusJornada(j);
                 const ultima = j ? ultimaAlteracaoDe(j) : undefined;
                 return (
                 <tr key={e.id} className={`${editando?.id === e.id ? 'esc-linha-ativa' : ''} ${e.status === 'cancelada' ? 'esc-linha-cancelada' : ''}`}>
+                  <td style={{ textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Selecionar plantão de ${e.cooperado_nome} em ${formatarDataBR(e.data)}`}
+                      checked={selecionadas.has(e.id)}
+                      disabled={bloqueadoParaEscalista(e)}
+                      title={bloqueadoParaEscalista(e) ? 'Plantão de data passada: a Escalista não pode excluir' : undefined}
+                      onChange={() => alternarSelecao(e.id)}
+                    />
+                  </td>
                   <td>{formatarDataBR(e.data)}</td>
                   <td>{e.hora_inicio.slice(0, 5)} – {e.hora_fim.slice(0, 5)}</td>
                   <td>{e.cooperado_nome}<div className="esc-sub">Mat. {e.matricula}</div></td>
@@ -973,16 +1056,22 @@ export const LancamentoEscala: React.FC<{
                     ) : j ? <div className="esc-sub">Registro App</div> : <span style={{ color: '#cbd5e1' }}>—</span>}
                   </td>
                   <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
-                    <button type="button" className="esc-icone esc-icone-editar" title="Editar" onClick={() => editar(e)}><Ico d={IcoLapis} size={16} /></button>
-                    {j && (
+                    {!bloqueadoParaEscalista(e) && (
+                      <button type="button" className="esc-icone esc-icone-editar" title="Editar" onClick={() => editar(e)}><Ico d={IcoLapis} size={16} /></button>
+                    )}
+                    {j && podeEditarApontamento && (
                       <button type="button" className="esc-icone esc-icone-editar" title="Editar os horários dos apontamentos desta jornada"
                         onClick={() => setEdicaoJornada({ jornada: j, focoId: null })}><Ico d={IcoRelogio} size={16} /></button>
                     )}
-                    {e.status === 'prevista' && (
+                    {e.status === 'prevista' && !bloqueadoParaEscalista(e) && (
                       <button type="button" className="esc-icone esc-icone-substituir" title={`Substituir ${e.cooperado_nome} (cobertura de falta ou troca de vaga)`}
                         onClick={() => setSubstituindo(e)}><Ico d={IcoTroca} size={16} /></button>
                     )}
-                    <button type="button" className="esc-icone esc-icone-excluir" title="Excluir" onClick={() => excluir(e)}><Ico d={IcoLixeira} size={16} /></button>
+                    {!bloqueadoParaEscalista(e) ? (
+                      <button type="button" className="esc-icone esc-icone-excluir" title="Excluir" onClick={() => excluir(e)}><Ico d={IcoLixeira} size={16} /></button>
+                    ) : (
+                      <span className="esc-sub" title="A Escalista não altera plantões de datas passadas; um plantão esquecido pode ser lançado como novo.">Retroativo</span>
+                    )}
                   </td>
                 </tr>
                 );

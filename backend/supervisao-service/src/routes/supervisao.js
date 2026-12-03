@@ -10,6 +10,7 @@ import {
   concluirFechamento,
   solicitarReabertura,
   decidirReabertura,
+  clientesDoCooperado,
 } from '../repositories/fechamentoRepository.js';
 import {
   obterResumoDashboard,
@@ -43,6 +44,7 @@ import {
   criarEscala,
   atualizarEscala,
   excluirEscala,
+  excluirEscalasEmLote,
   listarVinculosVagas,
   previaSubstituicao,
   listarSubstituicoes,
@@ -98,6 +100,19 @@ import {
   alterarPosicao,
 } from '../repositories/solicitacoesVagaRepository.js';
 import { listarCarteiraSupervisores } from '../repositories/carteiraSupervisoresRepository.js';
+import {
+  STATUS_AJUSTE_DIA,
+  listarCooperadosAjuste,
+  obterDiasAjuste,
+  aplicarAjusteLote,
+  removerAjusteLote,
+} from '../repositories/ajustesDiaRepository.js';
+import {
+  PERFIS_APONTAMENTOS,
+  clientesDaSupervisao,
+  clienteDoApontamento,
+  exigirClienteNoEscopo,
+} from '../repositories/escopoSupervisao.js';
 
 const router = Router();
 
@@ -125,7 +140,24 @@ function extrairUsuario(req) {
 const LEITURA_MONITORAMENTO = ['monitoramento.apontamentos', 'monitoramento.cooperados', 'monitoramento.dashboard'];
 const exigirMonDashboard = exigirItemMonitoramento(['monitoramento.dashboard'], 'Seu usuário não tem permissão para o Dashboard de Monitoramento.');
 const exigirMonLeitura = exigirItemMonitoramento(LEITURA_MONITORAMENTO, 'Seu usuário não tem permissão para consultar o Monitoramento.');
-const exigirMonEditar = exigirItemMonitoramento(['monitoramento.editar'], 'Seu usuário não tem permissão para editar apontamentos.');
+const exigirMonEditarItem = exigirItemMonitoramento(['monitoramento.editar'], 'Seu usuário não tem permissão para editar apontamentos.');
+// Editar apontamentos: só Supervisão e Supervisão Adm (e Administrador), além do item marcado (2026-12-03)
+function exigirMonEditar(req, res, next) {
+  if (!obterUsuarioAutenticado(req)) return res.status(401).json({ erro: 'Usuário não identificado.' });
+  if (!PERFIS_APONTAMENTOS.includes(obterTipo(req))) {
+    return res.status(403).json({ erro: 'Somente os perfis Supervisão e Supervisão Adm podem editar apontamentos.' });
+  }
+  return exigirMonEditarItem(req, res, next);
+}
+/** Clientes da carteira do usuário nos Apontamentos (Supervisão / Supervisão Adm); null = todos. */
+const escopoDe = (req) => clientesDaSupervisao(extrairUsuario(req).id, obterTipo(req));
+async function exigirApontamentoNoEscopo(req, id) {
+  const escopo = await escopoDe(req);
+  if (!escopo) return;
+  const empresaId = await clienteDoApontamento(id);
+  if (empresaId === undefined) return; // inexistente: a rota responde 404
+  exigirClienteNoEscopo(escopo, empresaId);
+}
 const exigirMonObservacoes = exigirItemMonitoramento(['monitoramento.observacoes'], 'Seu usuário não tem permissão para observações em apontamentos.');
 const exigirMonVagas = exigirItemMonitoramento(['monitoramento.editar', 'monitoramento.cooperados'], 'Seu usuário não tem permissão para consultar vagas.');
 const exigirMonRelatorios = exigirItemMonitoramento(['monitoramento.apontamentos', 'monitoramento.cooperados'], 'Seu usuário não tem permissão para os relatórios da Supervisão.');
@@ -207,6 +239,7 @@ router.get(['/apontamentos', '/supervisao/apontamentos', '/monitoramento/apontam
       horaFim,
       limite,
       pagina,
+      escopo: await escopoDe(req),
     });
     res.json(apontamentos);
   } catch (err) {
@@ -215,9 +248,9 @@ router.get(['/apontamentos', '/supervisao/apontamentos', '/monitoramento/apontam
   }
 });
 
-router.get(['/clientes-apontamentos', '/supervisao/clientes-apontamentos', '/monitoramento/clientes-apontamentos'], exigirMonLeitura, async (_req, res) => {
+router.get(['/clientes-apontamentos', '/supervisao/clientes-apontamentos', '/monitoramento/clientes-apontamentos'], exigirMonLeitura, async (req, res) => {
   try {
-    res.json(await listarClientesApontamentos());
+    res.json(await listarClientesApontamentos(await escopoDe(req)));
   } catch (err) {
     console.error('Erro ao listar clientes dos apontamentos:', err);
     res.status(500).json({ erro: err.message || 'Erro ao listar clientes.' });
@@ -228,12 +261,14 @@ router.get(['/clientes-apontamentos', '/supervisao/clientes-apontamentos', '/mon
 router.get(['/apontamentos/:id', '/supervisao/apontamentos/:id', '/monitoramento/apontamentos/:id'], exigirMonLeitura, async (req, res) => {
   try {
     const id = Number(req.params.id);
+    await exigirApontamentoNoEscopo(req, id);
     const apontamento = await obterApontamentoPorId(id);
     if (!apontamento) {
       return res.status(404).json({ erro: 'Apontamento não encontrado.' });
     }
     res.json(apontamento);
   } catch (err) {
+    if (err.status) return res.status(err.status).json({ erro: err.message });
     console.error('Erro ao obter apontamento:', err);
     res.status(500).json({ erro: err.message || 'Erro ao buscar apontamento.' });
   }
@@ -243,6 +278,7 @@ router.get(['/apontamentos/:id', '/supervisao/apontamentos/:id', '/monitoramento
 router.put(['/apontamentos/:id', '/supervisao/apontamentos/:id', '/monitoramento/apontamentos/:id'], exigirMonEditar, async (req, res) => {
   try {
     const id = Number(req.params.id);
+    await exigirApontamentoNoEscopo(req, id);
     const usuarioLogado = extrairUsuario(req);
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || null;
 
@@ -273,6 +309,11 @@ router.post(['/apontamentos', '/supervisao/apontamentos', '/monitoramento/aponta
     const usuarioLogado = extrairUsuario(req);
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || null;
     const { candidatoId, alocacaoId, vagaId, tipoEvento, timestampDispositivo, motivo, observacao, status } = req.body ?? {};
+    const escopo = await escopoDe(req);
+    if (escopo) {
+      const empresas = await clientesDoCooperado(candidatoId, alocacaoId || null);
+      if (!empresas.some((e) => escopo.has(Number(e)))) exigirClienteNoEscopo(escopo, null);
+    }
     const resultado = await criarApontamentoManual(
       { candidatoId, alocacaoId, vagaId, tipoEvento, timestampDispositivo, motivo, observacao, status },
       usuarioLogado,
@@ -479,6 +520,47 @@ const responderErro = (res, err, padrao) => {
   res.status(err.status || 500).json({ erro: err.message || padrao });
 };
 
+// ── Ajuste de apontamentos por dia (aba Ajuste do Monitoramento, 2026-12-03) ─
+// Mesma regra da aba Apontamentos: perfis Supervisão / Supervisão Adm (e Administrador) e escopo da carteira.
+function exigirPerfilApontamentos(req, res, next) {
+  if (!obterUsuarioAutenticado(req)) return res.status(401).json({ erro: 'Usuário não identificado.' });
+  if (!PERFIS_APONTAMENTOS.includes(obterTipo(req))) {
+    return res.status(403).json({ erro: 'Os Apontamentos são exclusivos dos perfis Supervisão e Supervisão Adm.' });
+  }
+  next();
+}
+const exigirAjusteLeitura = [exigirPerfilApontamentos, exigirMonLeitura];
+
+router.get(p3('/ajuste/status'), exigirAjusteLeitura, (_req, res) => {
+  res.json(Object.entries(STATUS_AJUSTE_DIA).map(([valor, rotulo]) => ({ valor, rotulo })));
+});
+
+router.get(p3('/ajuste/cooperados'), exigirAjusteLeitura, async (req, res) => {
+  try { res.json(await listarCooperadosAjuste(req.query, await escopoDe(req))); }
+  catch (err) { responderErro(res, err, 'Erro ao listar os cooperados.'); }
+});
+
+router.get(p3('/ajuste/dias'), exigirAjusteLeitura, async (req, res) => {
+  try {
+    const escopo = await escopoDe(req);
+    if (escopo) {
+      const lista = await listarCooperadosAjuste({ competencia: req.query.competencia }, escopo);
+      if (!lista.some((c) => Number(c.id) === Number(req.query.candidatoId))) exigirClienteNoEscopo(escopo, null);
+    }
+    res.json(await obterDiasAjuste(req.query));
+  } catch (err) { responderErro(res, err, 'Erro ao carregar os dias do cooperado.'); }
+});
+
+router.post(p3('/ajuste/aplicar'), exigirMonEditar, async (req, res) => {
+  try { res.json(await aplicarAjusteLote(req.body, extrairUsuario(req), await escopoDe(req))); }
+  catch (err) { responderErro(res, err, 'Erro ao aplicar o ajuste.'); }
+});
+
+router.post(p3('/ajuste/remover'), exigirMonEditar, async (req, res) => {
+  try { res.json(await removerAjusteLote(req.body, extrairUsuario(req), await escopoDe(req))); }
+  catch (err) { responderErro(res, err, 'Erro ao remover o ajuste.'); }
+});
+
 /** Exige ao menos um dos itens de Monitoramento informados (regra em ./acesso.js). */
 function exigirItemMonitoramento(itens, mensagem) {
   return exigirAcesso(itens.map((item) => [podeAcessarItemMonitoramento, item]), mensagem);
@@ -575,6 +657,12 @@ router.post(p3('/escalas'), exigirEscalas, async (req, res) => {
 router.put(p3('/escalas/:id'), exigirEscalas, async (req, res) => {
   try { res.json(await atualizarEscala(Number(req.params.id), req.body ?? {}, extrairUsuario(req), await permitidosDe(req))); }
   catch (err) { responderErro(res, err, 'Erro ao atualizar escala.'); }
+});
+
+// Exclusão de vários plantões selecionados em Lançamentos Registrados (2026-12-03)
+router.post(p3('/escalas/excluir-lote'), exigirEscalas, async (req, res) => {
+  try { res.json(await excluirEscalasEmLote(req.body?.ids, extrairUsuario(req), await permitidosDe(req))); }
+  catch (err) { responderErro(res, err, 'Erro ao excluir os plantões.'); }
 });
 
 router.delete(p3('/escalas/:id'), exigirEscalas, async (req, res) => {
@@ -840,7 +928,7 @@ const exigirSolicitacoesVaga = exigirItemMonitoramento(
   'Seu usuário não tem acesso às solicitações de vagas.'
 );
 function exigirDecisaoVaga(req, res, next) {
-  if (!['administrador', 'suporte', 'supervisao'].includes(obterTipo(req))) {
+  if (!['administrador', 'suporte', 'supervisao', 'supervisao_adm'].includes(obterTipo(req))) {
     return res.status(403).json({ erro: 'Somente a Supervisão (ou Administrador/Suporte) decide e controla as solicitações de vagas.' });
   }
   next();

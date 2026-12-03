@@ -186,6 +186,13 @@ const MENU_POR_PERFIL: Record<string, MenuItem[]> = {
     { label: 'Cadastro de Empresas', path: '/dashboard/empresas', icone: IconBuilding },
     { label: 'Parâmetro', path: '/dashboard/parametro', icone: IconClipboard },
   ],
+  supervisao_adm: [
+    { label: 'Monitoramento', path: '/dashboard/monitoramento', icone: IconEnfermeira },
+    { label: 'Supervisão', path: '/dashboard/supervisao', icone: IconMonitoramento },
+    { label: 'Agenda', path: '/dashboard/agenda', icone: IconCalendar },
+    { label: 'Cadastro de Empresas', path: '/dashboard/empresas', icone: IconBuilding },
+    { label: 'Parâmetro', path: '/dashboard/parametro', icone: IconClipboard },
+  ],
   faturamento: [
     { label: 'Cadastro de Empresas', path: '/dashboard/empresas', icone: IconBuilding },
     { label: 'Taxas e Impostos', path: '/dashboard/taxas', icone: IconPercent },

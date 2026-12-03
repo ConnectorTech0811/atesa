@@ -1,0 +1,427 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import './MonitoramentoAjuste.css';
+import { useToast } from '../../../components/ToastContext';
+import { useAuth } from '../../../auth/AuthContext';
+import { usePermissoes } from '../../../auth/PermissoesContext';
+import { podeEditarApontamentos } from '../../../auth/acessoApontamentos';
+import { dataLocalISO, formatarDataBR, parseDataHoraServidor } from '../../../utils/formatters';
+import {
+  AjusteDia,
+  ApontamentoDetalhado,
+  CooperadoAjuste,
+  EscalaDiaAjuste,
+  StatusAjusteDia,
+  aplicarAjusteDias,
+  listarClientesApontamentos,
+  listarCooperadosAjuste,
+  listarStatusAjuste,
+  listarTodosApontamentos,
+  obterDiasAjuste,
+  removerAjusteDias,
+} from '../../../api/monitoramentoApi';
+import { addDias, agruparJornadas, ehAjustado, horaDe, LinhaJornada, msDe } from './jornadaApontamentos';
+import ModalEdicaoApontamento from './ModalEdicaoApontamento';
+
+// ── Aba Ajuste (2026-12-03) ──────────────────────────────────────────────────
+// Visão do mês por cooperado, um dia por linha, para ajustar vários dias (e vários cooperados) de uma vez:
+// marca as datas, escolhe o status (folga, DSR, licença...) e aplica. A aba Apontamentos continua igual,
+// para o monitoramento e a conferência dos registros.
+
+const DIAS_SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+
+type Situacao = 'ajustado' | 'normal' | 'editado' | 'incompleta' | 'sem_registro' | 'sem_escala';
+type FiltroDia = 'todos' | 'com_registro' | 'ajustados' | 'sem_registro';
+
+interface LinhaDia {
+  data: string;
+  jornada: LinhaJornada | null;
+  extras: number; // outras jornadas no mesmo dia
+  escalas: EscalaDiaAjuste[];
+  ajuste: AjusteDia | null;
+  totalMin: number | null;
+  situacao: Situacao;
+}
+
+const iniciais = (nome: string) => nome.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
+const fmtMin = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+function diasDoMes(competencia: string): string[] {
+  const [a, m] = competencia.split('-').map(Number);
+  const total = new Date(a, m, 0).getDate();
+  return Array.from({ length: total }, (_, i) => `${competencia}-${String(i + 1).padStart(2, '0')}`);
+}
+
+function totalTrabalhado(j: LinhaJornada): number | null {
+  if (!j.entrada || !j.saida) return null;
+  let min = (msDe(j.saida) - msDe(j.entrada)) / 60000;
+  for (const r of j.refeicoes) if (r.ini && r.fim) min -= (msDe(r.fim) - msDe(r.ini)) / 60000;
+  return Math.max(0, Math.round(min));
+}
+
+const ROTULO_SITUACAO: Record<Exclude<Situacao, 'ajustado'>, { texto: string; classe: string }> = {
+  normal: { texto: 'Normal', classe: 'aj-sit-normal' },
+  editado: { texto: 'Horário ajustado', classe: 'aj-sit-editado' },
+  incompleta: { texto: 'Incompleta', classe: 'aj-sit-incompleta' },
+  sem_registro: { texto: 'Sem registro', classe: 'aj-sit-sem' },
+  sem_escala: { texto: '—', classe: 'aj-sit-vazio' },
+};
+
+export const MonitoramentoAjuste: React.FC = () => {
+  const { showToast } = useToast();
+  const { usuario } = useAuth();
+  const { temPermissao } = usePermissoes();
+  const podeEditar = podeEditarApontamentos(usuario?.perfil, temPermissao);
+  const hoje = dataLocalISO();
+
+  const [competencia, setCompetencia] = useState(hoje.slice(0, 7));
+  const [clientes, setClientes] = useState<{ id: number; nome_empresa: string }[]>([]);
+  const [empresaId, setEmpresaId] = useState<number | ''>('');
+  const [busca, setBusca] = useState('');
+  const [statusOpcoes, setStatusOpcoes] = useState<StatusAjusteDia[]>([]);
+
+  const [cooperados, setCooperados] = useState<CooperadoAjuste[]>([]);
+  const [carregandoCoops, setCarregandoCoops] = useState(false);
+  const [marcados, setMarcados] = useState<Set<number>>(new Set());
+  const [focoId, setFocoId] = useState<number | null>(null);
+
+  const [apontamentos, setApontamentos] = useState<ApontamentoDetalhado[]>([]);
+  const [ajustes, setAjustes] = useState<AjusteDia[]>([]);
+  const [escalas, setEscalas] = useState<EscalaDiaAjuste[]>([]);
+  const [carregandoDias, setCarregandoDias] = useState(false);
+  const [filtroDia, setFiltroDia] = useState<FiltroDia>('todos');
+  const [datasSel, setDatasSel] = useState<Set<string>>(new Set());
+
+  const [statusLote, setStatusLote] = useState('');
+  const [obsLote, setObsLote] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const [edicao, setEdicao] = useState<LinhaJornada | null>(null);
+
+  useEffect(() => {
+    listarClientesApontamentos().then(setClientes).catch(() => setClientes([]));
+    listarStatusAjuste().then(setStatusOpcoes).catch(() => setStatusOpcoes([]));
+  }, []);
+
+  // Lista lateral (com atraso na busca)
+  useEffect(() => {
+    let cancelado = false;
+    const t = setTimeout(async () => {
+      setCarregandoCoops(true);
+      try {
+        const lista = await listarCooperadosAjuste({ competencia, empresaId, busca: busca.trim() || undefined });
+        if (cancelado) return;
+        setCooperados(lista);
+        setFocoId((atual) => (atual && lista.some((c) => c.id === atual) ? atual : lista[0]?.id ?? null));
+        setMarcados((prev) => new Set([...prev].filter((id) => lista.some((c) => c.id === id))));
+      } catch (e: any) {
+        if (!cancelado) { setCooperados([]); showToast(e?.message || 'Erro ao carregar os cooperados.', 'error'); }
+      } finally {
+        if (!cancelado) setCarregandoCoops(false);
+      }
+    }, 300);
+    return () => { cancelado = true; clearTimeout(t); };
+  }, [competencia, empresaId, busca]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dias = useMemo(() => diasDoMes(competencia), [competencia]);
+
+  const carregarDias = useCallback(async () => {
+    if (!focoId) { setApontamentos([]); setAjustes([]); setEscalas([]); return; }
+    setCarregandoDias(true);
+    try {
+      const [aps, info] = await Promise.all([
+        // Um dia a mais no fim: plantão que vira a noite fica na data da entrada
+        listarTodosApontamentos({ candidatoId: focoId, dataInicio: dias[0], dataFim: addDias(dias[dias.length - 1], 1), limite: 2000 }),
+        obterDiasAjuste(focoId, competencia),
+      ]);
+      setApontamentos(aps);
+      setAjustes(info.ajustes);
+      setEscalas(info.escalas);
+    } catch (e: any) {
+      showToast(e?.message || 'Erro ao carregar os dias do cooperado.', 'error');
+    } finally {
+      setCarregandoDias(false);
+    }
+  }, [focoId, competencia, dias]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { carregarDias(); setDatasSel(new Set()); }, [carregarDias]);
+
+  const linhas: LinhaDia[] = useMemo(() => {
+    const porDia = new Map<string, LinhaJornada[]>();
+    for (const j of agruparJornadas(apontamentos)) {
+      if (!porDia.has(j.data)) porDia.set(j.data, []);
+      porDia.get(j.data)!.push(j);
+    }
+    const ajustePorDia = new Map(ajustes.map((a) => [a.data, a]));
+    return dias.map((data) => {
+      const js = (porDia.get(data) ?? []).sort((a, b) => msDe(a.entrada ?? a.batidas[0]) - msDe(b.entrada ?? b.batidas[0]));
+      const jornada = js.find((j) => j.entrada) ?? js[0] ?? null;
+      const escalasDia = escalas.filter((e) => e.data === data);
+      const ajuste = ajustePorDia.get(data) ?? null;
+      let situacao: Situacao;
+      if (ajuste) situacao = 'ajustado';
+      else if (jornada && jornada.entrada && jornada.saida) situacao = jornada.batidas.some(ehAjustado) ? 'editado' : 'normal';
+      else if (jornada) situacao = 'incompleta';
+      else if (escalasDia.length && data < hoje) situacao = 'sem_registro';
+      else situacao = 'sem_escala';
+      return { data, jornada, extras: Math.max(0, js.length - 1), escalas: escalasDia, ajuste, totalMin: jornada ? totalTrabalhado(jornada) : null, situacao };
+    });
+  }, [apontamentos, ajustes, escalas, dias, hoje]);
+
+  const resumo = useMemo(() => ({
+    registros: linhas.filter((l) => l.jornada).length,
+    normais: linhas.filter((l) => l.situacao === 'normal' || l.situacao === 'editado').length,
+    ajustados: linhas.filter((l) => l.situacao === 'ajustado').length,
+    semRegistro: linhas.filter((l) => l.situacao === 'sem_registro' || l.situacao === 'incompleta').length,
+  }), [linhas]);
+
+  const linhasVisiveis = linhas.filter((l) => {
+    if (filtroDia === 'com_registro') return !!l.jornada;
+    if (filtroDia === 'ajustados') return l.situacao === 'ajustado';
+    if (filtroDia === 'sem_registro') return l.situacao === 'sem_registro' || l.situacao === 'incompleta';
+    return true;
+  });
+
+  const foco = cooperados.find((c) => c.id === focoId) ?? null;
+  const alvos = marcados.size ? [...marcados] : focoId ? [focoId] : [];
+  const rotuloStatus = (v: string) => statusOpcoes.find((s) => s.valor === v)?.rotulo ?? v;
+
+  const alternarMarcado = (id: number) => setMarcados((prev) => {
+    const n = new Set(prev);
+    if (n.has(id)) n.delete(id); else n.add(id);
+    return n;
+  });
+  const alternarData = (d: string) => setDatasSel((prev) => {
+    const n = new Set(prev);
+    if (n.has(d)) n.delete(d); else n.add(d);
+    return n;
+  });
+  const todasVisiveisMarcadas = linhasVisiveis.length > 0 && linhasVisiveis.every((l) => datasSel.has(l.data));
+
+  const recarregarTudo = async () => {
+    await carregarDias();
+    try { setCooperados(await listarCooperadosAjuste({ competencia, empresaId, busca: busca.trim() || undefined })); } catch { /* mantém a lista */ }
+  };
+
+  const aplicar = async () => {
+    if (!statusLote) { showToast('Selecione o status do ajuste.', 'warning'); return; }
+    if (!datasSel.size || !alvos.length) return;
+    const total = datasSel.size * alvos.length;
+    const nomes = alvos.length === 1 ? (cooperados.find((c) => c.id === alvos[0])?.nome ?? '1 cooperado') : `${alvos.length} cooperados`;
+    if (!window.confirm(`Aplicar "${rotuloStatus(statusLote)}" em ${datasSel.size} dia(s) para ${nomes} (${total} lançamento(s))?`)) return;
+    setSalvando(true);
+    try {
+      await aplicarAjusteDias({ candidatoIds: alvos, datas: [...datasSel].sort(), status: statusLote, observacao: obsLote.trim() || undefined });
+      showToast(`Ajuste aplicado em ${total} dia(s).`, 'success');
+      setDatasSel(new Set());
+      setObsLote('');
+      await recarregarTudo();
+    } catch (e: any) {
+      showToast(e?.message || 'Erro ao aplicar o ajuste.', 'error');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const remover = async () => {
+    if (!datasSel.size || !alvos.length) return;
+    if (!window.confirm(`Remover o status de ${datasSel.size} dia(s) para ${alvos.length} cooperado(s)? Os dias voltam a ser avaliados pelos apontamentos.`)) return;
+    setSalvando(true);
+    try {
+      const r = await removerAjusteDias({ candidatoIds: alvos, datas: [...datasSel].sort() });
+      showToast(r.removidos ? `${r.removidos} status removido(s).` : 'Nenhum dos dias selecionados tinha status.', r.removidos ? 'success' : 'warning');
+      setDatasSel(new Set());
+      await recarregarTudo();
+    } catch (e: any) {
+      showToast(e?.message || 'Erro ao remover o ajuste.', 'error');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const [anoSel, mesSel] = competencia.split('-').map(Number);
+  const mudarMes = (delta: number) => {
+    const d = new Date(anoSel, mesSel - 1 + delta, 1);
+    setCompetencia(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  };
+
+  return (
+    <div className="aj-container">
+      {/* ── Coluna dos cooperados ── */}
+      <aside className="aj-lateral">
+        <div className="aj-lateral-cab">
+          <h3>Cooperados</h3>
+          <span className="aj-contador">{cooperados.length}</span>
+        </div>
+        <input className="aj-input" placeholder="Buscar cooperado..." value={busca} onChange={(e) => setBusca(e.target.value)} />
+        <select className="aj-input" value={empresaId} onChange={(e) => setEmpresaId(e.target.value ? Number(e.target.value) : '')}>
+          <option value="">Todos os clientes</option>
+          {clientes.map((c) => <option key={c.id} value={c.id}>{c.nome_empresa}</option>)}
+        </select>
+        {marcados.size > 0 && (
+          <div className="aj-marcados">
+            {marcados.size} marcado(s) para o ajuste em massa
+            <button type="button" onClick={() => setMarcados(new Set())}>limpar</button>
+          </div>
+        )}
+        <div className="aj-lista">
+          {carregandoCoops && cooperados.length === 0 ? (
+            <div className="aj-vazio">Carregando...</div>
+          ) : cooperados.length === 0 ? (
+            <div className="aj-vazio">Nenhum cooperado alocado em cliente da sua carteira neste mês.</div>
+          ) : cooperados.map((c) => (
+            <div key={c.id} className={`aj-coop ${c.id === focoId ? 'aj-coop-foco' : ''}`} onClick={() => setFocoId(c.id)}>
+              <input
+                type="checkbox"
+                checked={marcados.has(c.id)}
+                onClick={(e) => e.stopPropagation()}
+                onChange={() => alternarMarcado(c.id)}
+                aria-label={`Marcar ${c.nome} para o ajuste em massa`}
+                title="Marcar para aplicar o mesmo ajuste a vários cooperados"
+              />
+              <span className="aj-avatar">{iniciais(c.nome)}</span>
+              <span className="aj-coop-nome">
+                {c.nome}
+                <small>{c.matricula ? `Mat. ${c.matricula}` : ''}{c.clientes ? ` · ${c.clientes}` : ''}</small>
+              </span>
+              {c.dias_ajustados > 0 && <span className="aj-ponto" title={`${c.dias_ajustados} dia(s) com status no mês`} />}
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      {/* ── Mês do cooperado ── */}
+      <section className="aj-principal">
+        <div className="aj-cab">
+          <div>
+            <h2>{foco?.nome ?? 'Selecione um cooperado'}</h2>
+            <p>Apontamentos · {MESES[mesSel - 1]} de {anoSel}{foco?.matricula ? ` · Mat. ${foco.matricula}` : ''}</p>
+          </div>
+          <div className="aj-mes">
+            <button type="button" onClick={() => mudarMes(-1)} aria-label="Mês anterior">‹</button>
+            <input type="month" value={competencia} onChange={(e) => e.target.value && setCompetencia(e.target.value)} aria-label="Mês" />
+            <button type="button" onClick={() => mudarMes(1)} aria-label="Próximo mês">›</button>
+          </div>
+        </div>
+
+        <div className="aj-cards">
+          <div className="aj-card"><span>Dias com registro</span><strong>{resumo.registros}</strong></div>
+          <div className="aj-card aj-card-ok"><span>Dias normais</span><strong>{resumo.normais}</strong></div>
+          <div className="aj-card aj-card-ajuste"><span>Dias com status</span><strong>{resumo.ajustados}</strong></div>
+          <div className="aj-card aj-card-alerta"><span>Sem registro / incompletos</span><strong>{resumo.semRegistro}</strong></div>
+        </div>
+
+        <div className="aj-filtros">
+          {([['todos', 'Todos'], ['com_registro', 'Com registro'], ['ajustados', 'Com status'], ['sem_registro', 'Sem registro']] as [FiltroDia, string][]).map(([v, r]) => (
+            <button key={v} type="button" className={`aj-chip ${filtroDia === v ? 'aj-chip-ativo' : ''}`} onClick={() => setFiltroDia(v)}>{r}</button>
+          ))}
+        </div>
+
+        {podeEditar && datasSel.size > 0 && (
+          <div className="aj-lote">
+            <strong>
+              {datasSel.size} dia(s) · {alvos.length === 1 ? (cooperados.find((c) => c.id === alvos[0])?.nome ?? '') : `${alvos.length} cooperados marcados`}
+            </strong>
+            <select className="aj-input" value={statusLote} onChange={(e) => setStatusLote(e.target.value)} aria-label="Status do ajuste">
+              <option value="">Status do ajuste...</option>
+              {statusOpcoes.map((s) => <option key={s.valor} value={s.valor}>{s.rotulo}</option>)}
+            </select>
+            <input className="aj-input aj-input-obs" placeholder="Observação (opcional)" value={obsLote} onChange={(e) => setObsLote(e.target.value)} />
+            <button type="button" className="aj-btn aj-btn-primario" onClick={aplicar} disabled={salvando || !statusLote}>
+              {salvando ? 'Salvando...' : 'Aplicar'}
+            </button>
+            <button type="button" className="aj-btn" onClick={remover} disabled={salvando}>Remover status</button>
+            <button type="button" className="aj-btn aj-btn-link" onClick={() => setDatasSel(new Set())}>Limpar seleção</button>
+          </div>
+        )}
+
+        <div className="aj-tabela-wrap">
+          <table className="aj-tabela">
+            <thead>
+              <tr>
+                {podeEditar && (
+                  <th style={{ width: 32 }}>
+                    <input
+                      type="checkbox"
+                      aria-label="Selecionar todos os dias visíveis"
+                      checked={todasVisiveisMarcadas}
+                      onChange={(e) => setDatasSel((prev) => {
+                        const n = new Set(prev);
+                        linhasVisiveis.forEach((l) => (e.target.checked ? n.add(l.data) : n.delete(l.data)));
+                        return n;
+                      })}
+                    />
+                  </th>
+                )}
+                <th>Data</th><th>Dia</th><th>Escala</th><th>Entrada</th><th>Saída refeição</th><th>Volta refeição</th><th>Saída</th>
+                <th>Total</th><th>Situação</th><th>Observação</th>{podeEditar && <th />}
+              </tr>
+            </thead>
+            <tbody>
+              {!foco ? (
+                <tr><td colSpan={12} className="aj-vazio">Selecione um cooperado na lista.</td></tr>
+              ) : carregandoDias && apontamentos.length === 0 && ajustes.length === 0 ? (
+                <tr><td colSpan={12} className="aj-vazio">Carregando...</td></tr>
+              ) : linhasVisiveis.length === 0 ? (
+                <tr><td colSpan={12} className="aj-vazio">Nenhum dia neste filtro.</td></tr>
+              ) : linhasVisiveis.map((l) => {
+                const j = l.jornada;
+                const ref = j?.refeicoes[0];
+                const dow = new Date(`${l.data}T12:00:00`).getDay();
+                const sit = l.situacao === 'ajustado' ? null : ROTULO_SITUACAO[l.situacao];
+                return (
+                  <tr key={l.data} className={`${datasSel.has(l.data) ? 'aj-linha-sel' : ''} ${dow === 0 || dow === 6 ? 'aj-linha-fds' : ''}`}>
+                    {podeEditar && (
+                      <td><input type="checkbox" checked={datasSel.has(l.data)} onChange={() => alternarData(l.data)} aria-label={`Selecionar ${formatarDataBR(l.data)}`} /></td>
+                    )}
+                    <td>{formatarDataBR(l.data)}</td>
+                    <td>{DIAS_SEMANA[dow]}</td>
+                    <td className="aj-sub">{l.escalas.length ? l.escalas.map((e) => `${e.hora_inicio}–${e.hora_fim}`).join(', ') : '—'}</td>
+                    <td>{j?.entrada ? horaDe(j.entrada) : '—'}</td>
+                    <td>{ref?.ini ? horaDe(ref.ini) : '—'}</td>
+                    <td>{ref?.fim ? horaDe(ref.fim) : '—'}</td>
+                    <td>{j?.saida ? horaDe(j.saida) : '—'}{j?.saida && j.entrada && horaDe(j.saida) < horaDe(j.entrada) ? <small className="aj-sub"> (+1)</small> : null}</td>
+                    <td>{l.totalMin != null ? fmtMin(l.totalMin) : '—'}</td>
+                    <td>
+                      {l.ajuste ? (
+                        <span className="aj-sit aj-sit-status" title={`Por ${l.ajuste.usuario_nome ?? '—'} em ${parseDataHoraServidor(l.ajuste.atualizado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`}>
+                          {rotuloStatus(l.ajuste.status)}
+                        </span>
+                      ) : sit && <span className={`aj-sit ${sit.classe}`}>{sit.texto}</span>}
+                      {l.extras > 0 && <small className="aj-sub"> +{l.extras} jornada(s)</small>}
+                    </td>
+                    <td className="aj-obs">
+                      {l.ajuste?.observacao || (j?.batidas.find((b) => b.motivo_ajuste)?.motivo_ajuste ?? '') || <span className="aj-sub">—</span>}
+                    </td>
+                    {podeEditar && (
+                      <td>
+                        {j && (
+                          <button type="button" className="aj-icone" title="Editar os horários desta jornada" onClick={() => setEdicao(j)}>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" /></svg>
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="aj-rodape">
+          Marque os dias (e, à esquerda, os cooperados) para lançar o mesmo status de uma vez. Sem cooperado marcado, o ajuste vale para o cooperado aberto.
+          O lápis edita os horários da jornada, como na aba Apontamentos.
+        </div>
+      </section>
+
+      {edicao && (
+        <ModalEdicaoApontamento
+          jornada={edicao}
+          onClose={() => setEdicao(null)}
+          onSuccess={() => { setEdicao(null); carregarDias(); }}
+        />
+      )}
+    </div>
+  );
+};
+
+export default MonitoramentoAjuste;

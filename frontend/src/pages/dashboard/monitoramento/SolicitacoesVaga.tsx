@@ -51,7 +51,7 @@ type AcaoPosicao = { posicao: PosicaoVaga; cargo: string; acao: 'preencher' | 'c
  */
 export const SolicitacoesVaga: React.FC = () => {
   const { usuario } = useAuth();
-  const podeDecidir = ['administrador', 'suporte', 'supervisao'].includes(usuario?.perfil ?? '');
+  const podeDecidir = ['administrador', 'suporte', 'supervisao', 'supervisao_adm'].includes(usuario?.perfil ?? '');
 
   const [situacao, setSituacao] = useState<SituacaoVaga[]>([]);
   const [solicitacoes, setSolicitacoes] = useState<SolicitacaoVaga[]>([]);

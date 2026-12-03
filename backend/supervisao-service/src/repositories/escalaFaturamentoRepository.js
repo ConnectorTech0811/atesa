@@ -172,6 +172,19 @@ async function exigirCooperadoPermitido(permitidos, candidatoId) {
   }
 }
 
+/**
+ * Escalista (2026-12-03): vê todas as escalas lançadas, mas só altera, exclui ou troca o cooperado de
+ * plantões de hoje em diante. Plantão retroativo não muda mais; incluir um esquecido continua liberado
+ * (criarEscala não passa por aqui).
+ */
+export function exigirDataEditavelEscalista(usuario, datas, acao = 'alterar') {
+  if (usuario?.tipoUsuario !== 'escalista') return;
+  const hoje = dataLocalISO();
+  if (datas.filter(Boolean).some((d) => String(d).slice(0, 10) < hoje)) {
+    throw Object.assign(new Error(`O perfil Escalista não pode ${acao} plantões de datas passadas. Para um plantão esquecido, lance-o como novo.`), { status: 403 });
+  }
+}
+
 async function empresaDaEscala(id) {
   const [[e]] = await pool.query(
     `SELECT s.data, s.vaga_id, s.hora_inicio, s.hora_fim, COALESCE(s.empresa_id, p.empresa_id, a.empresa_id) AS empresa_id
@@ -600,6 +613,7 @@ export async function atualizarEscala(id, dados, usuario, permitidos = null) {
   const e = await montarEscala(dados);
   exigirClientePermitido(permitidos, e.empresa_id);
   await exigirCooperadoPermitido(permitidos, e.candidato_id);
+  exigirDataEditavelEscalista(usuario, [iso(anterior.data), e.data], 'alterar');
   await exigirCompetenciaAberta([anterior.data, e.data], 'alterar este plantão');
   await exigirEdicaoLiberada({ empresaIds: [anterior.empresa_id, e.empresa_id], datas: [anterior.data, e.data], usuario });
   await validarConflitos(e.candidato_id, [e], Number(id));
@@ -624,11 +638,31 @@ export async function excluirEscala(id, usuario, permitidos = null) {
   const anterior = await empresaDaEscala(id);
   if (!anterior) throw Object.assign(new Error('Escala não encontrada.'), { status: 404 });
   exigirClientePermitido(permitidos, anterior.empresa_id);
+  exigirDataEditavelEscalista(usuario, [iso(anterior.data)], 'excluir');
   await exigirCompetenciaAberta([anterior.data], 'excluir este plantão');
   await exigirEdicaoLiberada({ empresaIds: [anterior.empresa_id], datas: [anterior.data], usuario });
   const [res] = await pool.query(`DELETE FROM supervisao_escalas WHERE id = ?`, [Number(id)]);
   if (!res.affectedRows) throw Object.assign(new Error('Escala não encontrada.'), { status: 404 });
   return { ok: true };
+}
+
+/** Exclusão de vários plantões (Lançamentos Registrados, 2026-12-03): cada um passa pelas mesmas travas. */
+export async function excluirEscalasEmLote(ids, usuario, permitidos = null) {
+  const lista = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!lista.length) throw erro400('Selecione ao menos um plantão.');
+  if (lista.length > MAX_PLANTOES_POR_LANCAMENTO) throw erro400(`Limite de ${MAX_PLANTOES_POR_LANCAMENTO} plantões por exclusão.`);
+  const excluidas = [];
+  const falhas = [];
+  for (const id of lista) {
+    try {
+      await excluirEscala(id, usuario, permitidos);
+      excluidas.push(id);
+    } catch (e) {
+      if (!e.status) throw e;
+      falhas.push({ id, erro: e.message });
+    }
+  }
+  return { ok: true, excluidas, falhas };
 }
 
 // ── Substituição de cooperado (cobertura de falta ou troca definitiva) ──────
@@ -649,7 +683,7 @@ export const MOTIVOS_SUBSTITUICAO = {
 const DIAS_PERIODO = { '1d': 1, '7d': 7, '15d': 15 };
 export const ROTULO_PERFIL = {
   administrador: 'Administrador', consultor: 'Consultor', executivo_contas: 'Executivo de Contas', parametro: 'Parâmetro',
-  ra: 'RA', beneficios: 'Benefícios', supervisao: 'Supervisão', faturamento: 'Faturamento', financeiro: 'Financeiro',
+  ra: 'RA', beneficios: 'Benefícios', supervisao: 'Supervisão', supervisao_adm: 'Supervisão Adm', faturamento: 'Faturamento', financeiro: 'Financeiro',
   suporte: 'Suporte', escalista: 'Escalista',
 };
 const MAX_DIAS_PERSONALIZADO = 366;
@@ -890,6 +924,7 @@ export async function substituirCooperado(dados, usuario, permitidos = null) {
     hora_inicio: String(p.hora_inicio).slice(0, 5),
     hora_fim: String(p.hora_fim).slice(0, 5),
   }));
+  exigirDataEditavelEscalista(usuario, [origem.dataInicio], 'trocar o cooperado de');
   await exigirCompetenciaAberta([origem.dataInicio, ...novas.map((n) => n.data)], 'substituir o cooperado');
   await exigirEdicaoLiberada({ empresaIds: [origem.posto.empresa_id], datas: [origem.dataInicio, ...novas.map((n) => n.data)], usuario });
   await validarConflitos(substitutoId, novas);

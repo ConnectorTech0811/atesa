@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
     'ra',
     'beneficios',
     'supervisao',
+    'supervisao_adm',
     'faturamento',
     'financeiro',
     'suporte',

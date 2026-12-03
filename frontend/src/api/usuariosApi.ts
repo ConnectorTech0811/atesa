@@ -8,6 +8,7 @@ export type TipoUsuario =
   | 'ra'
   | 'beneficios'
   | 'supervisao'
+  | 'supervisao_adm'
   | 'faturamento'
   | 'financeiro'
   | 'suporte'
@@ -22,6 +23,7 @@ export const TIPOS_USUARIO: { valor: TipoUsuario; rotulo: string }[] = [
   { valor: 'ra', rotulo: 'RA' },
   { valor: 'beneficios', rotulo: 'Benefícios' },
   { valor: 'supervisao', rotulo: 'Supervisão' },
+  { valor: 'supervisao_adm', rotulo: 'Supervisão Adm' },
   { valor: 'faturamento', rotulo: 'Faturamento' },
   { valor: 'financeiro', rotulo: 'Financeiro' },
   { valor: 'suporte', rotulo: 'Suporte' },

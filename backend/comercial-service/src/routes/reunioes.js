@@ -48,7 +48,7 @@ router.get('/reunioes', async (req, res) => {
   const supervisorId = Number(req.query.supervisorId);
   if (supervisorId) {
     try {
-      const completo = tipo === 'administrador' || tipo === 'supervisao' || tipo === 'suporte';
+      const completo = tipo === 'administrador' || tipo === 'supervisao' || tipo === 'supervisao_adm' || tipo === 'suporte';
       const hoje = new Date().toISOString().slice(0, 10);
       return res.json(await listarReunioesPorSupervisor(supervisorId, { aPartirDe: completo ? undefined : hoje }));
     } catch (erro) {
@@ -57,7 +57,7 @@ router.get('/reunioes', async (req, res) => {
     }
   }
   try {
-    const reunioes = (tipo === 'administrador' || tipo === 'supervisao' || tipo === 'suporte')
+    const reunioes = (tipo === 'administrador' || tipo === 'supervisao' || tipo === 'supervisao_adm' || tipo === 'suporte')
       ? await listarTodasReunioes()
       : await listarReunioesPorExecutivo(usuario.id);
     res.json(reunioes);

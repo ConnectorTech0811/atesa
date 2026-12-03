@@ -291,3 +291,7 @@
   .esc-lista { height: 200px; }
   .esc-busca-sm, .esc-input-sm { flex: 1 1 100%; width: 100%; }
 }
+
+/* Exclusão de vários plantões selecionados (2026-12-03) */
+.esc-btn-excluir-lote { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+.esc-btn-excluir-lote:hover:not(:disabled) { background: #fee2e2; }

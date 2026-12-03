@@ -21,6 +21,8 @@ export const MODULOS_PADRAO = {
   ra: ['ra', 'parametro'],
   beneficios: ['beneficios', 'esocial', 'parametro'],
   supervisao: ['monitoramento', 'agenda', 'empresas', 'parametro'],
+  // Supervisão Adm (2026-12-03): mesmos módulos; nos Apontamentos vê os clientes de todos os supervisores da região
+  supervisao_adm: ['monitoramento', 'agenda', 'empresas', 'parametro'],
   faturamento: ['empresas', 'taxas', 'esocial_fechamento', 'parametro'],
   financeiro: ['taxas', 'financeiro', 'parametro'],
   suporte: ['usuarios', 'empresas', 'executivo', 'agenda', 'permissoes', 'parametro', 'ra', 'beneficios', 'esocial', 'esocial_folha', 'esocial_fechamento', 'monitoramento', 'taxas', 'financeiro'],

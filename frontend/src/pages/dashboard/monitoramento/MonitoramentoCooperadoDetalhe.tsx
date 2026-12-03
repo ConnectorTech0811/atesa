@@ -1,3 +1,5 @@
+import { podeEditarApontamentos } from '../../../auth/acessoApontamentos';
+import { useAuth } from '../../../auth/AuthContext';
 import React, { useEffect, useState } from 'react';
 import { parseDataHoraServidor } from '../../../utils/formatters';
 import {
@@ -46,6 +48,9 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
   // Ajustes, complementos, alteração de operação e reset de senha exigem "monitoramento.editar";
   // observações exigem "monitoramento.observacoes" (mesma regra do servidor)
   const podeEditar = temPermissao('monitoramento.editar');
+  // Editar apontamento: só Supervisão / Supervisão Adm (2026-12-03)
+  const { usuario: usuarioLogado } = useAuth();
+  const podeEditarApontamento = podeEditarApontamentos(usuarioLogado?.perfil, temPermissao);
   const podeObservar = temPermissao('monitoramento.observacoes');
   const semPermissaoEditar = 'Sem permissão: "Editar apontamentos e registrar ajustes" em Permissões e Grupos';
   const [detalhes, setDetalhes] = useState<DetalhesCooperadoMonitoramento | null>(null);
@@ -489,7 +494,7 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <div style={{ display: 'inline-flex', gap: 6 }}>
-                            {podeEditar && (
+                            {podeEditarApontamento && (
                               <button
                                 type="button"
                                 className="btn-action-edit"

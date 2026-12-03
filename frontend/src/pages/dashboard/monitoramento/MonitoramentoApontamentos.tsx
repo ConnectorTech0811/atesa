@@ -1,3 +1,5 @@
+import { useAuth } from '../../../auth/AuthContext';
+import { podeEditarApontamentos } from '../../../auth/acessoApontamentos';
 import React, { useEffect, useMemo, useState } from 'react';
 import { dataLocalISO, formatarDataBR, parseDataHoraServidor } from '../../../utils/formatters';
 import {
@@ -36,7 +38,8 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
   const hoje = dataLocalISO();
   const { temPermissao } = usePermissoes();
   // Editar horários / alterar operação e inserir observações dependem dos itens em Permissões e Grupos
-  const podeEditar = temPermissao('monitoramento.editar');
+  const { usuario } = useAuth();
+  const podeEditar = podeEditarApontamentos(usuario?.perfil, temPermissao);
   const podeObservar = temPermissao('monitoramento.observacoes');
   const [dataInicio, setDataInicio] = useState(filtroInicial?.dataInicio ?? hoje);
   const [dataFim, setDataFim] = useState(filtroInicial?.dataFim ?? hoje);

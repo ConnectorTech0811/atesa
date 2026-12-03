@@ -1188,6 +1188,10 @@ export async function listarVagasDisponiveis({ empresaId, tomador, cargo, cooper
     sql += ' AND pv.ativa = 0';
   } else if (status === 'todas') {
     // não restringe por ativa
+  } else if (status === 'beneficios') {
+    // Benefícios (2026-12-03): abertas + fechadas que ainda têm cooperado alocado. Antes a vaga fechada
+    // no RA com "Candidato Encontrado" sumia do Benefícios junto com o cooperado vinculado.
+    sql += ' AND (pv.ativa = 1 OR COALESCE(aloc.ocupadas, 0) > 0)';
   } else {
     // Padrão: vagas abertas
     sql += ' AND pv.ativa = 1';

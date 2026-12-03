@@ -420,6 +420,11 @@ export function excluirEscala(id: number): Promise<{ ok: boolean }> {
   return apiDelete(`/supervisao/escalas/${id}`);
 }
 
+/** Exclui vários plantões; cada um passa pelas travas de período/fechamento (os recusados voltam em falhas). */
+export function excluirEscalasEmLote(ids: number[]): Promise<{ ok: boolean; excluidas: number[]; falhas: { id: number; erro: string }[] }> {
+  return apiPost(`/supervisao/escalas/excluir-lote`, { ids });
+}
+
 export function listarSubstituicoes(filtros: {
   candidatoId?: number; vagaId?: number; empresaId?: number; dataInicio?: string; dataFim?: string; busca?: string;
 } = {}): Promise<RegistroSubstituicao[]> {

@@ -1,0 +1,237 @@
+// ── Ajuste de apontamentos por dia (Monitoramento → Ajuste, 2026-12-03) ───────
+// Pedido do cliente: tela para ajustar vários cooperados e dias de uma vez (folga, licença, DSR...),
+// sem mexer no layout da aba Apontamentos. Cada cooperado tem no máximo um status por dia; aplicar de
+// novo substitui, remover volta o dia ao normal. Toda mudança fica no histórico com autor e perfil.
+// O status ainda não altera a apuração de horas/valores (regra a confirmar com o cliente).
+import { pool } from '../config/database.js';
+import { exigirCompetenciaAberta } from './periodoFechado.js';
+import { exigirEdicaoLiberada } from './fechamentoRepository.js';
+
+export const STATUS_AJUSTE_DIA = {
+  abonar: 'Abonar',
+  ajuste_horario: 'Ajuste horário (cooperado não fez a marcação)',
+  ago: 'AGO (Assembleia Geral Ordinária)',
+  dsr: 'DSR',
+  feriado: 'Feriado',
+  folga: 'Folga',
+  licenca_maternidade: 'Licença maternidade',
+  nao_exerceu: 'Não exerceu atividade',
+  licenca_medica: 'Licença médica',
+  consulta_medica: 'Consulta médica',
+};
+
+const MAX_DIAS = 31 * 50;
+const erro = (status, msg) => Object.assign(new Error(msg), { status });
+const dataValida = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d)) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+
+let inicializado = null;
+function inicializar() {
+  if (!inicializado) {
+    inicializado = (async () => {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS supervisao_ajustes_dia (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          candidato_id INT NOT NULL,
+          data DATE NOT NULL,
+          status VARCHAR(40) NOT NULL,
+          observacao TEXT NULL,
+          usuario_id INT NULL,
+          usuario_nome VARCHAR(150) NULL,
+          usuario_perfil VARCHAR(50) NULL,
+          criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          atualizado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uk_sad_cand_data (candidato_id, data),
+          INDEX idx_sad_data (data)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+      `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS supervisao_ajustes_dia_historico (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          candidato_id INT NOT NULL,
+          data DATE NOT NULL,
+          status_anterior VARCHAR(40) NULL,
+          status_novo VARCHAR(40) NULL,
+          observacao TEXT NULL,
+          usuario_id INT NULL,
+          usuario_nome VARCHAR(150) NULL,
+          usuario_perfil VARCHAR(50) NULL,
+          criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_sadh_cand_data (candidato_id, data)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+      `);
+    })().catch((e) => { inicializado = null; throw e; });
+  }
+  return inicializado;
+}
+
+function intervaloCompetencia(competencia) {
+  if (!/^\d{4}-\d{2}$/.test(String(competencia || ''))) throw erro(400, 'Informe o mês (AAAA-MM).');
+  const [a, m] = competencia.split('-').map(Number);
+  const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate();
+  return { inicio: `${competencia}-01`, fim: `${competencia}-${String(ultimo).padStart(2, '0')}` };
+}
+
+/**
+ * Cooperados da lista lateral: alocação no cliente (que vigora no mês) dentro do escopo do usuário.
+ * escopo: Set de empresa_id (escopoSupervisao.js); null = todos.
+ */
+export async function listarCooperadosAjuste({ competencia, empresaId, busca } = {}, escopo = null) {
+  await inicializar();
+  const { inicio, fim } = intervaloCompetencia(competencia);
+  if (escopo && !escopo.size) return [];
+  let sql = `
+    SELECT c.id, c.nome, c.matricula,
+           GROUP_CONCAT(DISTINCT e.nome_empresa ORDER BY e.nome_empresa SEPARATOR ', ') AS clientes,
+           (SELECT COUNT(*) FROM supervisao_ajustes_dia d WHERE d.candidato_id = c.id AND d.data BETWEEN ? AND ?) AS dias_ajustados
+      FROM ra_alocacoes a
+      JOIN ra_candidatos c ON c.id = a.candidato_id
+      JOIN empresas e ON e.id = a.empresa_id
+     WHERE a.data_inicio <= ? AND (a.data_fim IS NULL OR a.data_fim >= ?)
+       AND a.status <> 'cancelada'`;
+  const params = [inicio, fim, fim, inicio];
+  if (escopo) { sql += ' AND a.empresa_id IN (?)'; params.push([...escopo]); }
+  if (empresaId) { sql += ' AND a.empresa_id = ?'; params.push(Number(empresaId)); }
+  if (busca && String(busca).trim()) {
+    const t = `%${String(busca).trim()}%`;
+    sql += ' AND (c.nome LIKE ? OR c.matricula LIKE ?)';
+    params.push(t, t);
+  }
+  sql += ' GROUP BY c.id, c.nome, c.matricula ORDER BY c.nome ASC LIMIT 500';
+  const [rows] = await pool.query(sql, params);
+  return rows.map((r) => ({ ...r, dias_ajustados: Number(r.dias_ajustados) || 0 }));
+}
+
+/** Status de cada dia e plantões previstos na escala do cooperado no mês. */
+export async function obterDiasAjuste({ candidatoId, competencia } = {}) {
+  await inicializar();
+  const id = Number(candidatoId);
+  if (!Number.isInteger(id) || id <= 0) throw erro(400, 'Cooperado não informado.');
+  const { inicio, fim } = intervaloCompetencia(competencia);
+  const [ajustes] = await pool.query(
+    `SELECT DATE_FORMAT(data, '%Y-%m-%d') AS data, status, observacao, usuario_nome, usuario_perfil,
+            DATE_FORMAT(atualizado_em, '%Y-%m-%d %H:%i:%s') AS atualizado_em
+       FROM supervisao_ajustes_dia WHERE candidato_id = ? AND data BETWEEN ? AND ? ORDER BY data`,
+    [id, inicio, fim]
+  );
+  let escalas = [];
+  try {
+    [escalas] = await pool.query(
+      `SELECT DATE_FORMAT(data, '%Y-%m-%d') AS data, TIME_FORMAT(hora_inicio, '%H:%i') AS hora_inicio,
+              TIME_FORMAT(hora_fim, '%H:%i') AS hora_fim, status
+         FROM supervisao_escalas WHERE candidato_id = ? AND data BETWEEN ? AND ? AND status <> 'cancelada' ORDER BY data, hora_inicio`,
+      [id, inicio, fim]
+    );
+  } catch { /* tabela de escalas ainda não criada */ }
+  return { ajustes, escalas };
+}
+
+/** Clientes com alocação do cooperado (para o escopo e as travas de fechamento). */
+async function clientesDoCooperadoNoPeriodo(candidatoId, inicio, fim) {
+  const [rows] = await pool.query(
+    `SELECT DISTINCT empresa_id FROM ra_alocacoes
+      WHERE candidato_id = ? AND status <> 'cancelada' AND data_inicio <= ? AND (data_fim IS NULL OR data_fim >= ?)`,
+    [Number(candidatoId), fim, inicio]
+  );
+  return rows.map((r) => Number(r.empresa_id));
+}
+
+function validarLote({ candidatoIds, datas }) {
+  const cands = [...new Set((Array.isArray(candidatoIds) ? candidatoIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  const dias = [...new Set((Array.isArray(datas) ? datas : []).map(String))].sort();
+  if (!cands.length) throw erro(400, 'Selecione ao menos um cooperado.');
+  if (!dias.length) throw erro(400, 'Selecione ao menos uma data.');
+  if (dias.some((d) => !dataValida(d))) throw erro(400, 'Data inválida.');
+  if (cands.length * dias.length > MAX_DIAS) throw erro(400, `Limite de ${MAX_DIAS} dias por ajuste. Reduza a seleção.`);
+  return { cands, dias };
+}
+
+async function conferirTravas(cands, dias, usuario, escopo, acao) {
+  const empresas = new Set();
+  for (const c of cands) {
+    const doCoop = await clientesDoCooperadoNoPeriodo(c, dias[0], dias[dias.length - 1]);
+    if (escopo && !doCoop.some((e) => escopo.has(e))) {
+      throw erro(403, 'Um dos cooperados selecionados não está em cliente da sua carteira de supervisão.');
+    }
+    doCoop.forEach((e) => empresas.add(e));
+  }
+  await exigirCompetenciaAberta(dias, acao);
+  await exigirEdicaoLiberada({ empresaIds: [...empresas], datas: dias, usuario });
+}
+
+/** Aplica o status a cada cooperado × data selecionados (substitui o status anterior do dia). */
+export async function aplicarAjusteLote(dados, usuario, escopo = null) {
+  await inicializar();
+  const { cands, dias } = validarLote(dados ?? {});
+  const status = String(dados?.status || '');
+  if (!STATUS_AJUSTE_DIA[status]) throw erro(400, 'Selecione o status do ajuste.');
+  const observacao = String(dados?.observacao || '').trim() || null;
+  await conferirTravas(cands, dias, usuario, escopo, 'ajustar apontamentos');
+
+  const conexao = await pool.getConnection();
+  try {
+    await conexao.beginTransaction();
+    const [anteriores] = await conexao.query(
+      `SELECT candidato_id, DATE_FORMAT(data, '%Y-%m-%d') AS data, status FROM supervisao_ajustes_dia
+        WHERE candidato_id IN (?) AND data IN (?) FOR UPDATE`,
+      [cands, dias]
+    );
+    const antes = new Map(anteriores.map((r) => [`${r.candidato_id}|${r.data}`, r.status]));
+    const linhas = [];
+    const hist = [];
+    for (const c of cands) {
+      for (const d of dias) {
+        linhas.push([c, d, status, observacao, usuario.id ?? null, usuario.nome ?? null, usuario.tipoUsuario ?? null]);
+        hist.push([c, d, antes.get(`${c}|${d}`) ?? null, status, observacao, usuario.id ?? null, usuario.nome ?? null, usuario.tipoUsuario ?? null]);
+      }
+    }
+    await conexao.query(
+      `INSERT INTO supervisao_ajustes_dia (candidato_id, data, status, observacao, usuario_id, usuario_nome, usuario_perfil)
+       VALUES ? ON DUPLICATE KEY UPDATE status = VALUES(status), observacao = VALUES(observacao),
+         usuario_id = VALUES(usuario_id), usuario_nome = VALUES(usuario_nome), usuario_perfil = VALUES(usuario_perfil)`,
+      [linhas]
+    );
+    await conexao.query(
+      `INSERT INTO supervisao_ajustes_dia_historico
+         (candidato_id, data, status_anterior, status_novo, observacao, usuario_id, usuario_nome, usuario_perfil) VALUES ?`,
+      [hist]
+    );
+    await conexao.commit();
+    return { ok: true, dias: linhas.length };
+  } catch (e) {
+    await conexao.rollback();
+    throw e;
+  } finally {
+    conexao.release();
+  }
+}
+
+/** Remove o status dos dias selecionados (o dia volta a ser avaliado pelos apontamentos). */
+export async function removerAjusteLote(dados, usuario, escopo = null) {
+  await inicializar();
+  const { cands, dias } = validarLote(dados ?? {});
+  await conferirTravas(cands, dias, usuario, escopo, 'remover ajustes de apontamentos');
+  const conexao = await pool.getConnection();
+  try {
+    await conexao.beginTransaction();
+    const [anteriores] = await conexao.query(
+      `SELECT candidato_id, DATE_FORMAT(data, '%Y-%m-%d') AS data, status FROM supervisao_ajustes_dia
+        WHERE candidato_id IN (?) AND data IN (?) FOR UPDATE`,
+      [cands, dias]
+    );
+    if (anteriores.length) {
+      await conexao.query(`DELETE FROM supervisao_ajustes_dia WHERE candidato_id IN (?) AND data IN (?)`, [cands, dias]);
+      await conexao.query(
+        `INSERT INTO supervisao_ajustes_dia_historico
+           (candidato_id, data, status_anterior, status_novo, observacao, usuario_id, usuario_nome, usuario_perfil) VALUES ?`,
+        [anteriores.map((r) => [r.candidato_id, r.data, r.status, null, 'Status removido', usuario.id ?? null, usuario.nome ?? null, usuario.tipoUsuario ?? null])]
+      );
+    }
+    await conexao.commit();
+    return { ok: true, removidos: anteriores.length };
+  } catch (e) {
+    await conexao.rollback();
+    throw e;
+  } finally {
+    conexao.release();
+  }
+}

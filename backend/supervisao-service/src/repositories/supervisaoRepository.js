@@ -191,8 +191,8 @@ export async function inicializarTabelasSupervisao() {
   }
 }
 
-// Inicializa na carga do módulo
-inicializarTabelasSupervisao().catch(() => {});
+// Inicializa na carga do módulo (não nos testes: eles não tocam o banco)
+if (!process.env.NODE_TEST_CONTEXT) inicializarTabelasSupervisao().catch(() => {});
 
 // ── Funções Auxiliares de Cálculo de Horas ───────────────────────────────────
 // Jornadas montadas pelos pares de batidas (entrada → saída), inclusive plantões que viram o dia.
@@ -615,7 +615,9 @@ export async function obterDetalhesCooperadoMonitoramento(candidatoId, { dataIni
 }
 
 // ── 4. Listagem Global de Apontamentos ───────────────────────────────────────
-export async function listarTodosApontamentos({ busca, candidatoId, empresaId, vagaId, tipoEvento, status, apenasAjustados, dataInicio, dataFim, horaInicio, horaFim, limite = 100, pagina = 1 } = {}) {
+export async function listarTodosApontamentos({ busca, candidatoId, empresaId, vagaId, tipoEvento, status, apenasAjustados, dataInicio, dataFim, horaInicio, horaFim, limite = 100, pagina = 1, escopo = null } = {}) {
+  // escopo: Set de clientes da Supervisão (escopoSupervisao.js); vazio = nenhum cliente na carteira
+  if (escopo && !escopo.size) return [];
   let sql = `
     SELECT 
       ap.*,
@@ -657,6 +659,11 @@ export async function listarTodosApontamentos({ busca, candidatoId, empresaId, v
   if (empresaId) {
     sql += ` AND a.empresa_id = ?`;
     params.push(Number(empresaId));
+  }
+
+  if (escopo) {
+    sql += ` AND a.empresa_id IN (?)`;
+    params.push([...escopo]);
   }
 
   if (vagaId) {
@@ -714,13 +721,15 @@ export async function listarTodosApontamentos({ busca, candidatoId, empresaId, v
 }
 
 /** Clientes com cooperados alocados (filtro de Cliente na tela de Apontamentos). */
-export async function listarClientesApontamentos() {
+export async function listarClientesApontamentos(escopo = null) {
+  if (escopo && !escopo.size) return [];
   const [rows] = await pool.query(
     `SELECT DISTINCT e.id, e.nome_empresa
        FROM ra_alocacoes a
        JOIN empresas e ON e.id = a.empresa_id
-      WHERE a.status <> 'cancelada'
-      ORDER BY e.nome_empresa`
+      WHERE a.status <> 'cancelada'${escopo ? ' AND e.id IN (?)' : ''}
+      ORDER BY e.nome_empresa`,
+    escopo ? [[...escopo]] : []
   );
   return rows;
 }

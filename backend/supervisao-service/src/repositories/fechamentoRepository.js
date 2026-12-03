@@ -13,7 +13,7 @@ export const ETAPAS = { aberto: 'Aberto', supervisao: 'Em fechamento (Supervisã
 const MIN_JUSTIFICATIVA = 10;
 const PERFIS_TOTAIS = ['administrador', 'suporte'];
 
-const ehSupervisor = (perfil) => perfil === 'supervisao' || PERFIS_TOTAIS.includes(perfil);
+const ehSupervisor = (perfil) => perfil === 'supervisao' || perfil === 'supervisao_adm' || PERFIS_TOTAIS.includes(perfil);
 const ehFaturamento = (perfil) => perfil === 'faturamento' || PERFIS_TOTAIS.includes(perfil);
 const erro = (status, msg) => Object.assign(new Error(msg), { status });
 const competenciaDe = (d) => String(d || '').slice(0, 7);

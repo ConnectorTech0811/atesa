@@ -44,6 +44,7 @@ const PAGINA_INICIAL_POR_PERFIL: Record<string, string> = {
   ra: '/dashboard/ra',
   beneficios: '/dashboard/beneficios',
   supervisao: '/dashboard/monitoramento',
+  supervisao_adm: '/dashboard/monitoramento',
   faturamento: '/dashboard/empresas',
   financeiro: '/dashboard/taxas',
   suporte: '/dashboard/usuarios',
@@ -154,7 +155,7 @@ const DashboardLayout: React.FC = () => {
               <Route exact path="/dashboard/agenda">
                 {!podeAcessarRota('/dashboard/agenda') ? (
                   semAcesso('/dashboard/agenda')
-                ) : usuario.perfil === 'supervisao' ? (
+                ) : (usuario.perfil === 'supervisao' || usuario.perfil === 'supervisao_adm') ? (
                   // Visualização estilo Google Agenda: perfil Supervisão
                   <AgendaSupervisao />
                 ) : usuario.perfil === 'administrador' ? (
