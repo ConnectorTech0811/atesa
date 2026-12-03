@@ -805,12 +805,16 @@ export const AppCooperado: React.FC = () => {
 
     setSincronizandoMassa(true);
     try {
-      await sincronizarApontamentosPortal(token, pendentes);
+      const resposta = await sincronizarApontamentosPortal(token, pendentes);
+      // Início de jornada sem escala lançada é recusado também pelo servidor: sai da lista local
+      const recusadas = resposta?.recusadas ?? [];
+      const foiRecusada = (b: ApontamentoRegistro) => recusadas.some(r => r.tipoEvento === b.tipoEvento && r.timestampDispositivo === b.timestampDispositivo);
       // Marca como sincronizadas na lista ATUAL (pode ter recebido batidas novas durante o envio)
-      const atualizados = apontamentosRef.current.map(b => {
+      const atualizados = apontamentosRef.current.filter(b => !foiRecusada(b)).map(b => {
         const enviado = pendentes.some(p => p.localId === b.localId || p.timestampDispositivo === b.timestampDispositivo);
         return enviado ? { ...b, sincronizado: true } : b;
       });
+      if (recusadas.length) alert(recusadas[0].motivo);
       setApontamentosHoje(atualizados);
       localStorage.setItem(obterChaveStorage(candId), JSON.stringify(atualizados));
       setNotificacaoSucesso(`Sincronização concluída com sucesso! (${pendentes.length} batidas transmitidas)`);

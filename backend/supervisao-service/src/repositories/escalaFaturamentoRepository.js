@@ -187,7 +187,7 @@ export function exigirDataEditavelEscalista(usuario, datas, acao = 'alterar') {
 
 async function empresaDaEscala(id) {
   const [[e]] = await pool.query(
-    `SELECT s.data, s.vaga_id, s.hora_inicio, s.hora_fim, COALESCE(s.empresa_id, p.empresa_id, a.empresa_id) AS empresa_id
+    `SELECT s.data, s.vaga_id, s.hora_inicio, s.hora_fim, s.candidato_id, s.alocacao_id, COALESCE(s.empresa_id, p.empresa_id, a.empresa_id) AS empresa_id
        FROM supervisao_escalas s
        LEFT JOIN supervisao_pacientes p ON p.id = s.paciente_id
        LEFT JOIN ra_alocacoes a ON a.id = s.alocacao_id
@@ -461,7 +461,33 @@ export async function listarEscalas({ dataInicio, dataFim, candidatoId, paciente
   return permitidos ? rows.filter((e) => permite(permitidos, e.empresa_id_efetiva)) : rows;
 }
 
-async function montarEscala(dados) {
+/**
+ * Alocação ativa do cooperado no cliente da escala: a informada (se for dele, ativa e do mesmo cliente),
+ * senão a da mesma vaga, da mesma unidade ou a primeira do cliente. Sem cliente, só a única ativa.
+ */
+export function escolherAlocacao(ativas, { empresaId, unidadeId, vagaId, alocacaoId } = {}) {
+  if (alocacaoId) {
+    const a = ativas.find((x) => Number(x.id) === Number(alocacaoId));
+    if (a && (!empresaId || Number(a.empresa_id) === Number(empresaId))) return a;
+  }
+  if (!empresaId) return ativas.length === 1 ? ativas[0] : null;
+  const doCliente = ativas.filter((x) => Number(x.empresa_id) === Number(empresaId));
+  return doCliente.find((x) => vagaId && Number(x.vaga_id) === Number(vagaId))
+    ?? doCliente.find((x) => unidadeId && Number(x.unidade_id) === Number(unidadeId))
+    ?? doCliente[0]
+    ?? null;
+}
+
+async function alocacaoAtivaNoCliente(candidatoId, filtro) {
+  const [ativas] = await pool.query(
+    `SELECT id, empresa_id, unidade_id, vaga_id FROM ra_alocacoes
+      WHERE candidato_id = ? AND status = 'ativa' ORDER BY data_inicio DESC, id DESC`,
+    [candidatoId]
+  );
+  return escolherAlocacao(ativas, filtro);
+}
+
+async function montarEscala(dados, opcoes = {}) {
   const candidatoId = Number(dados.candidatoId);
   if (!candidatoId) throw erro400('Selecione o cooperado da escala.');
   if (!validarData(dados.data)) throw erro400('Informe a data do plantão.');
@@ -488,18 +514,21 @@ async function montarEscala(dados) {
   }
   if (!dados.pacienteId && !unidadeId && !empresaId) throw erro400('Selecione o paciente / local da escala.');
 
-  let alocacaoId = dados.alocacaoId ? Number(dados.alocacaoId) : null;
-  if (!alocacaoId) {
-    // Vincula automaticamente quando o cooperado tem uma única alocação ativa
-    const [alocs] = await pool.query(
-      `SELECT id, empresa_id FROM ra_alocacoes WHERE candidato_id = ? AND status = 'ativa'`,
-      [candidatoId]
-    );
-    if (alocs.length === 1) {
-      alocacaoId = alocs[0].id;
-      if (!empresaId) empresaId = alocs[0].empresa_id;
-    }
+  if (!empresaId && dados.pacienteId) {
+    const [[pac]] = await pool.query(`SELECT empresa_id FROM supervisao_pacientes WHERE id = ?`, [Number(dados.pacienteId)]);
+    if (pac?.empresa_id) empresaId = Number(pac.empresa_id);
   }
+
+  // Escala x alocação (2026-12-03): o plantão fica vinculado à alocação ativa do cooperado NO CLIENTE da
+  // escala. Antes, com uma única alocação ativa, ela era usada mesmo sendo de outro cliente.
+  const alocacao = await alocacaoAtivaNoCliente(candidatoId, { empresaId, unidadeId, vagaId, alocacaoId: dados.alocacaoId });
+  if (alocacao && !empresaId) empresaId = Number(alocacao.empresa_id);
+  if (!alocacao && opcoes.exigirAlocacao) {
+    const [[cand]] = await pool.query(`SELECT nome FROM ra_candidatos WHERE id = ?`, [candidatoId]);
+    throw erro400(`${cand?.nome ?? 'O cooperado'} não tem alocação ativa ${empresaId ? 'neste cliente' : ''}. `
+      + 'Faça a alocação em Benefícios → Alocações (ou pelo RA) antes de lançar a escala.');
+  }
+  const alocacaoId = alocacao ? Number(alocacao.id) : null;
   const status = ['prevista', 'realizada', 'cancelada'].includes(dados.status) ? dados.status : 'prevista';
   return {
     candidato_id: candidatoId,
@@ -569,7 +598,7 @@ export async function criarEscala(dados, usuario, permitidos = null) {
     throw erro400(`Limite de ${MAX_PLANTOES_POR_LANCAMENTO} plantões por lançamento. Reduza o período.`);
   }
   // Os dados comuns são resolvidos uma vez; data e horário variam por item
-  const base = await montarEscala({ ...dados, data: itens[0]?.data });
+  const base = await montarEscala({ ...dados, data: itens[0]?.data }, { exigirAlocacao: true });
   exigirClientePermitido(permitidos, base.empresa_id);
   await exigirCooperadoPermitido(permitidos, base.candidato_id);
   const escalas = itens.map((it) => {
@@ -610,7 +639,13 @@ export async function atualizarEscala(id, dados, usuario, permitidos = null) {
   const anterior = await empresaDaEscala(id);
   if (!anterior) throw Object.assign(new Error('Escala não encontrada.'), { status: 404 });
   exigirClientePermitido(permitidos, anterior.empresa_id);
-  const e = await montarEscala(dados);
+  // Exige alocação só quando muda o cooperado ou o cliente: plantão antigo de quem já saiu do posto
+  // continua podendo ter a situação ou a observação corrigidas, mantendo o vínculo que tinha.
+  const dadosCand = Number(dados.candidatoId);
+  const mudouPessoa = dadosCand !== Number(anterior.candidato_id)
+    || (dados.empresaId && Number(dados.empresaId) !== Number(anterior.empresa_id));
+  const e = await montarEscala({ ...dados, alocacaoId: dados.alocacaoId ?? anterior.alocacao_id }, { exigirAlocacao: mudouPessoa });
+  if (!e.alocacao_id && !mudouPessoa) e.alocacao_id = anterior.alocacao_id ?? null;
   exigirClientePermitido(permitidos, e.empresa_id);
   await exigirCooperadoPermitido(permitidos, e.candidato_id);
   exigirDataEditavelEscalista(usuario, [iso(anterior.data), e.data], 'alterar');

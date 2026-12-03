@@ -34,6 +34,8 @@ import {
   gerarRelatorioIndividual,
   gerarRelatorioPorVaga,
   gerarRelatorioGeralSupervisao,
+  listarAlocacoesParaVinculo,
+  vincularApontamentosAlocacao,
 } from '../repositories/supervisaoRepository.js';
 import {
   listarOpcoesEscala,
@@ -112,6 +114,7 @@ import {
   clientesDaSupervisao,
   clienteDoApontamento,
   exigirClienteNoEscopo,
+  semAlocacaoNoEscopo,
 } from '../repositories/escopoSupervisao.js';
 
 const router = Router();
@@ -156,6 +159,8 @@ async function exigirApontamentoNoEscopo(req, id) {
   if (!escopo) return;
   const empresaId = await clienteDoApontamento(id);
   if (empresaId === undefined) return; // inexistente: a rota responde 404
+  // "Não alocado": vale se o cooperado tem alocação ativa ou plantão em cliente da carteira
+  if (empresaId === null && await semAlocacaoNoEscopo(id, escopo)) return;
   exigirClienteNoEscopo(escopo, empresaId);
 }
 const exigirMonObservacoes = exigirItemMonitoramento(['monitoramento.observacoes'], 'Seu usuário não tem permissão para observações em apontamentos.');
@@ -415,6 +420,28 @@ router.get(['/vagas-disponiveis', '/supervisao/vagas-disponiveis', '/monitoramen
   } catch (err) {
     console.error('Erro ao listar vagas disponíveis:', err);
     res.status(500).json({ erro: err.message || 'Erro ao listar vagas.' });
+  }
+});
+
+// Vincular marcações "Não alocado" a uma alocação do cooperado (2026-12-03)
+router.get(['/apontamentos/vinculo/alocacoes', '/supervisao/apontamentos/vinculo/alocacoes', '/monitoramento/apontamentos/vinculo/alocacoes'], exigirMonEditar, async (req, res) => {
+  try {
+    const candidatoId = Number(req.query.candidatoId);
+    if (!candidatoId) return res.status(400).json({ erro: 'Informe o cooperado.' });
+    const data = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.data || '')) ? String(req.query.data) : null;
+    res.json(await listarAlocacoesParaVinculo(candidatoId, data, await escopoDe(req)));
+  } catch (err) {
+    if (!err.status) console.error('Erro ao listar alocações para vínculo:', err);
+    res.status(err.status || 500).json({ erro: err.message || 'Erro ao listar as alocações.' });
+  }
+});
+router.post(['/apontamentos/vincular-alocacao', '/supervisao/apontamentos/vincular-alocacao', '/monitoramento/apontamentos/vincular-alocacao'], exigirMonEditar, async (req, res) => {
+  try {
+    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || null;
+    res.json(await vincularApontamentosAlocacao(req.body ?? {}, extrairUsuario(req), await escopoDe(req), ip));
+  } catch (err) {
+    if (!err.status) console.error('Erro ao vincular marcações:', err);
+    res.status(err.status || 500).json({ erro: err.message || 'Erro ao vincular as marcações.' });
   }
 });
 

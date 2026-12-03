@@ -1654,6 +1654,30 @@ export async function listarHierarquiaGeolocalizacao() {
     } catch {}
   }
 
+  // Vínculos do cooperado com clientes/locais (2026-12-03): todas as alocações ativas e os plantões lançados
+  // nas Escalas (30 dias para trás, 60 para frente), e não só a última alocação. Quem tem escala num cliente
+  // aparece na lista desse cliente para o bloqueio de geolocalização.
+  try {
+    const [vinc] = await pool.query(
+      `SELECT candidato_id, empresa_id, unidade_id FROM ra_alocacoes WHERE status = 'ativa' AND empresa_id IS NOT NULL
+       UNION
+       SELECT s.candidato_id, COALESCE(s.empresa_id, p.empresa_id) AS empresa_id, s.unidade_id
+         FROM supervisao_escalas s
+         LEFT JOIN supervisao_pacientes p ON p.id = s.paciente_id
+        WHERE s.status <> 'cancelada' AND COALESCE(s.empresa_id, p.empresa_id) IS NOT NULL
+          AND s.data BETWEEN DATE_SUB(CURDATE(), INTERVAL 30 DAY) AND DATE_ADD(CURDATE(), INTERVAL 60 DAY)`
+    );
+    const porCand = new Map();
+    for (const v of vinc) {
+      const id = Number(v.candidato_id);
+      if (!porCand.has(id)) porCand.set(id, []);
+      porCand.get(id).push({ empresa_id: Number(v.empresa_id), unidade_id: v.unidade_id == null ? null : Number(v.unidade_id) });
+    }
+    cooperados = cooperados.map((c) => ({ ...c, vinculos: porCand.get(Number(c.id)) ?? [] }));
+  } catch (err) {
+    if (err?.code !== 'ER_NO_SUCH_TABLE') console.error('Erro ao listar vínculos dos cooperados na geolocalizacao:', err?.message);
+  }
+
   return {
     empresas: empresas || [],
     unidades: unidades || [],

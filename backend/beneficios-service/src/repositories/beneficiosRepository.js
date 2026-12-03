@@ -1731,6 +1731,58 @@ export async function obterEscalasCooperado(candidatoId, { diasPassados = 60, di
   }
 }
 
+/**
+ * Plantões lançados do cooperado de ontem a amanhã em relação à data da batida (mesma janela do App).
+ * null = tabela das Escalas indisponível (não bloqueia).
+ */
+async function escalasPertoDaBatida(conexao, candidatoId, dataRef) {
+  try {
+    const [rows] = await conexao.query(
+      `SELECT s.id, s.alocacao_id, COALESCE(s.empresa_id, p.empresa_id) AS empresa_id, s.unidade_id, s.vaga_id,
+              DATE_FORMAT(s.data, '%Y-%m-%d') AS data, TIME_FORMAT(s.hora_inicio, '%H:%i') AS hora_inicio
+         FROM supervisao_escalas s
+         LEFT JOIN supervisao_pacientes p ON p.id = s.paciente_id
+        WHERE s.candidato_id = ? AND s.status <> 'cancelada'
+          AND s.data BETWEEN DATE_SUB(?, INTERVAL 1 DAY) AND DATE_ADD(?, INTERVAL 1 DAY)`,
+      [candidatoId, dataRef, dataRef]
+    );
+    return rows;
+  } catch (e) {
+    if (e?.code === 'ER_NO_SUCH_TABLE') return null;
+    throw e;
+  }
+}
+
+/** Plantão cujo início está mais perto do horário da batida. */
+export function escalaMaisProxima(escalas, ts) {
+  let melhor = null;
+  let menor = Infinity;
+  for (const e of escalas || []) {
+    const inicio = new Date(`${e.data}T${e.hora_inicio}:00`).getTime();
+    const dif = Math.abs(inicio - ts.getTime());
+    if (dif < menor) { menor = dif; melhor = e; }
+  }
+  return melhor;
+}
+
+/**
+ * Alocação da batida (2026-12-03): a do plantão lançado (ou a alocação ativa no cliente do plantão);
+ * sem plantão, a informada pelo App ou a única alocação ativa. Evita marcação "Não alocado".
+ */
+async function alocacaoDaBatida(conexao, candidatoId, escala, alocacaoApp, ativas) {
+  if (escala?.alocacao_id) {
+    const a = ativas.find((x) => Number(x.id) === Number(escala.alocacao_id));
+    return a ?? { id: escala.alocacao_id, vaga_id: escala.vaga_id };
+  }
+  if (escala?.empresa_id) {
+    const doCliente = ativas.filter((x) => Number(x.empresa_id) === Number(escala.empresa_id));
+    const a = doCliente.find((x) => escala.vaga_id && Number(x.vaga_id) === Number(escala.vaga_id)) ?? doCliente[0];
+    if (a) return a;
+  }
+  if (alocacaoApp) return ativas.find((x) => Number(x.id) === Number(alocacaoApp)) ?? { id: alocacaoApp, vaga_id: null };
+  return ativas.length === 1 ? ativas[0] : null;
+}
+
 export async function sincronizarApontamentosEmMassa(candidatoId, batidas = [], ip = null) {
   if (!Array.isArray(batidas) || batidas.length === 0) {
     return { ok: true, inseridos: 0 };
@@ -1743,10 +1795,32 @@ export async function sincronizarApontamentosEmMassa(candidatoId, batidas = [], 
     const [[cand]] = await conexao.query(`SELECT id, nome, matricula FROM ra_candidatos WHERE id = ?`, [candidatoId]);
     const candNome = cand?.nome || 'Cooperado';
 
+    const [ativas] = await conexao.query(
+      `SELECT id, empresa_id, unidade_id, vaga_id FROM ra_alocacoes WHERE candidato_id = ? AND status = 'ativa' ORDER BY data_inicio DESC, id DESC`,
+      [candidatoId]
+    );
+    const escalasPorData = new Map();
+
     let inseridos = 0;
     let ignorados = 0;
+    const recusadas = [];
     for (const b of batidas) {
       const tsDisp = b.timestampDispositivo ? new Date(b.timestampDispositivo) : new Date();
+      const dataRef = b.dataReferencia || dataLocalISO(tsDisp);
+      if (!escalasPorData.has(dataRef)) escalasPorData.set(dataRef, await escalasPertoDaBatida(conexao, candidatoId, dataRef));
+      const escalas = escalasPorData.get(dataRef);
+
+      // Mesma regra do App, agora também no servidor: sem escala lançada não há início de jornada.
+      // As demais batidas (refeição, pausa, saída) de uma jornada já iniciada são sempre aceitas.
+      if (b.tipoEvento === 'jornada_inicio' && escalas && escalas.length === 0) {
+        recusadas.push({
+          tipoEvento: b.tipoEvento,
+          timestampDispositivo: b.timestampDispositivo ?? null,
+          motivo: 'Você não possui escala lançada para este período. Procure a escalista ou a supervisão.',
+        });
+        continue;
+      }
+      const alocacao = await alocacaoDaBatida(conexao, candidatoId, escalaMaisProxima(escalas, tsDisp), b.alocacaoId, ativas);
 
       // Checa se já existe apontamento idêntico registrado nos últimos 3 segundos para evitar duplicatas
       const [[existente]] = await conexao.query(
@@ -1786,9 +1860,9 @@ export async function sincronizarApontamentosEmMassa(candidatoId, batidas = [], 
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             candidatoId,
-            b.alocacaoId || null,
-            b.vagaId || null,
-            b.dataReferencia || dataLocalISO(b.timestampDispositivo ? new Date(b.timestampDispositivo) : new Date()),
+            alocacao?.id ?? null,
+            alocacao?.vaga_id || b.vagaId || null,
+            dataRef,
             b.tipoEvento,
             tsDisp,
             b.latitude || null,
@@ -1829,7 +1903,10 @@ export async function sincronizarApontamentosEmMassa(candidatoId, batidas = [], 
     }
 
     await conexao.commit();
-    return { ok: true, inseridos, ignorados };
+    if (recusadas.length) {
+      console.warn(`[sincronizarApontamentos] ${recusadas.length} início(s) de jornada sem escala recusado(s) — candidato ${candidatoId}`);
+    }
+    return { ok: true, inseridos, ignorados, recusadas };
   } catch (err) {
     await conexao.rollback();
     throw err;

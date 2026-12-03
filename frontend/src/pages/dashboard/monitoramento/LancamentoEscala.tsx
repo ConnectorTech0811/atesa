@@ -465,6 +465,13 @@ export const LancamentoEscala: React.FC<{
     if (!horaIni || !horaFim) faltas.push('hora inicial e final');
     if (faltas.length) { setErro(`Preencha: ${faltas.join(', ')}.`); return null; }
     if (!durMin) { setErro('Hora inicial e final não podem ser iguais.'); return null; }
+    // Escala só para quem está alocado no cliente (mesma regra do servidor); ao editar, só se mudar a pessoa ou o cliente
+    const mudouPessoa = !editando || Number(profId) !== editando.candidato_id || Number(clienteId) !== editando.empresa_id;
+    const alocadoNoCliente = opcoes.alocacoes.some((a) => a.candidato_id === Number(profId) && a.status === 'ativa' && a.empresa_id === Number(clienteId));
+    if (mudouPessoa && !alocadoNoCliente) {
+      setErro(`${profissional?.nome ?? 'O profissional'} não tem alocação ativa neste cliente. Faça a alocação em Benefícios → Alocações (ou pelo RA) antes de lançar a escala.`);
+      return null;
+    }
     if (!editando) {
       if (dataFim < dataIni) { setErro('A data final deve ser igual ou posterior à data inicial.'); return null; }
       if (plantoesGerados.length === 0) { setErro('Nenhuma data do período corresponde aos dias da semana selecionados.'); return null; }

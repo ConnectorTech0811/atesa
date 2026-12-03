@@ -51,6 +51,8 @@ export interface CooperadoHierarquia {
   cargo?: string | null;
   nome_empresa?: string | null;
   nome_unidade?: string | null;
+  /** Clientes/locais das alocações ativas e dos plantões lançados nas Escalas */
+  vinculos?: { empresa_id: number; unidade_id: number | null }[];
 }
 
 export interface HierarquiaGeolocalizacao {

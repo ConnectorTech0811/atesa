@@ -695,7 +695,7 @@ export async function definirSenhaPortal(
 export async function sincronizarApontamentosPortal(
   token: string,
   batidas: ApontamentoRegistro[]
-): Promise<{ ok: boolean; inseridos: number }> {
+): Promise<{ ok: boolean; inseridos: number; recusadas?: { tipoEvento: string; timestampDispositivo: string | null; motivo: string }[] }> {
   const resp = await fetch(`${URL_SESSAO_PORTAL}/apontamentos/sincronizar`, {
     method: 'POST',
     headers: cabecalhosSessaoPortal(token, true),

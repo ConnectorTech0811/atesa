@@ -244,7 +244,8 @@ export interface FiltrosCooperados {
 export interface FiltrosApontamentos {
   busca?: string;
   candidatoId?: number;
-  empresaId?: number;
+  /** 'sem' = só marcações "Não alocado" */
+  empresaId?: number | 'sem';
   vagaId?: number;
   tipoEvento?: string;
   status?: string;
@@ -442,4 +443,26 @@ export function aplicarAjusteDias(dados: { candidatoIds: number[]; datas: string
 
 export function removerAjusteDias(dados: { candidatoIds: number[]; datas: string[] }): Promise<{ ok: boolean; removidos: number }> {
   return apiPost('/supervisao/ajuste/remover', dados);
+}
+
+// ── Vincular marcações "Não alocado" a uma alocação (2026-12-03) ─────────────
+export interface AlocacaoVinculo {
+  id: number;
+  empresa_id: number | null;
+  unidade_id: number | null;
+  vaga_id: number | null;
+  status: string;
+  data_inicio: string | null;
+  data_fim: string | null;
+  nome_empresa: string | null;
+  nome_unidade: string | null;
+  cargo: string | null;
+}
+
+export function listarAlocacoesParaVinculo(candidatoId: number, data?: string): Promise<{ alocacoes: AlocacaoVinculo[]; sugeridaId: number | null }> {
+  return apiGet(`/supervisao/apontamentos/vinculo/alocacoes${buildQuery({ candidatoId, data })}`);
+}
+
+export function vincularApontamentosAlocacao(dados: { apontamentoIds: number[]; alocacaoId: number; motivo: string }): Promise<{ ok: boolean; vinculadas: number; destino: string }> {
+  return apiPost('/supervisao/apontamentos/vincular-alocacao', dados);
 }

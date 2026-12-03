@@ -3,6 +3,7 @@ import { minutosTrabalhadosSimples } from './apuracaoJornadas.js';
 import { exigirCompetenciaAberta } from './periodoFechado.js';
 import { exigirEdicaoLiberada, clientesDoCooperado } from './fechamentoRepository.js';
 import { dataLocalISO } from '../../../shared/src/datas.js';
+import { SQL_SEM_ALOCACAO_NO_ESCOPO, exigirClienteNoEscopo } from './escopoSupervisao.js';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { enviarEmail } from '../../../shared/src/email.js';
@@ -656,14 +657,19 @@ export async function listarTodosApontamentos({ busca, candidatoId, empresaId, v
     params.push(Number(candidatoId));
   }
 
-  if (empresaId) {
+  if (empresaId === 'sem') {
+    // Filtro "Não alocados": marcações sem alocação, para vincular
+    sql += ` AND ap.alocacao_id IS NULL`;
+  } else if (empresaId) {
     sql += ` AND a.empresa_id = ?`;
     params.push(Number(empresaId));
   }
 
   if (escopo) {
-    sql += ` AND a.empresa_id IN (?)`;
-    params.push([...escopo]);
+    // Clientes da carteira, mais as marcações "Não alocado" de cooperados desses clientes
+    const lista = [...escopo];
+    sql += ` AND (a.empresa_id IN (?) OR ${SQL_SEM_ALOCACAO_NO_ESCOPO})`;
+    params.push(lista, lista, lista);
   }
 
   if (vagaId) {
@@ -1615,4 +1621,112 @@ export async function listarLogsAuditoria({ busca, candidatoId, usuarioId, acao,
 
   const [rows] = await pool.query(sql, params);
   return rows;
+}
+
+// ── Vincular marcações "Não alocado" a uma alocação (2026-12-03) ─────────────
+// A marcação guarda a alocação do momento em que foi feita; sem alocação, ficava "Não alocado" para sempre.
+// Aqui a Supervisão escolhe a alocação do cooperado e as marcações passam a contar para aquele cliente/vaga.
+
+/** Alocações do cooperado para vincular, com a sugerida pelo plantão lançado na data (se houver). */
+export async function listarAlocacoesParaVinculo(candidatoId, data = null, escopo = null) {
+  const [alocs] = await pool.query(
+    `SELECT a.id, a.empresa_id, a.unidade_id, a.vaga_id, a.status,
+            DATE_FORMAT(a.data_inicio, '%Y-%m-%d') AS data_inicio, DATE_FORMAT(a.data_fim, '%Y-%m-%d') AS data_fim,
+            e.nome_empresa, u.nome_unidade, v.cargo
+       FROM ra_alocacoes a
+       LEFT JOIN empresas e ON e.id = a.empresa_id
+       LEFT JOIN parametro_unidades u ON u.id = a.unidade_id
+       LEFT JOIN parametro_vagas v ON v.id = a.vaga_id
+      WHERE a.candidato_id = ? AND a.status <> 'cancelada'
+      ORDER BY a.status = 'ativa' DESC, a.data_inicio DESC`,
+    [Number(candidatoId)]
+  );
+  let sugeridaId = null;
+  if (data) {
+    try {
+      const [esc] = await pool.query(
+        `SELECT s.alocacao_id, COALESCE(s.empresa_id, p.empresa_id) AS empresa_id, s.vaga_id
+           FROM supervisao_escalas s LEFT JOIN supervisao_pacientes p ON p.id = s.paciente_id
+          WHERE s.candidato_id = ? AND s.status <> 'cancelada'
+            AND s.data BETWEEN DATE_SUB(?, INTERVAL 1 DAY) AND DATE_ADD(?, INTERVAL 1 DAY)
+          ORDER BY ABS(DATEDIFF(s.data, ?)) LIMIT 1`,
+        [Number(candidatoId), data, data, data]
+      );
+      const e = esc[0];
+      if (e) {
+        const porId = e.alocacao_id && alocs.find((a) => Number(a.id) === Number(e.alocacao_id));
+        const doCliente = alocs.filter((a) => Number(a.empresa_id) === Number(e.empresa_id));
+        const s = porId || doCliente.find((a) => e.vaga_id && Number(a.vaga_id) === Number(e.vaga_id)) || doCliente[0];
+        sugeridaId = s ? Number(s.id) : null;
+      }
+    } catch (err) {
+      if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+    }
+  }
+  const lista = escopo ? alocs.filter((a) => escopo.has(Number(a.empresa_id))) : alocs;
+  return { alocacoes: lista, sugeridaId: lista.some((a) => Number(a.id) === sugeridaId) ? sugeridaId : null };
+}
+
+export async function vincularApontamentosAlocacao({ apontamentoIds, alocacaoId, motivo } = {}, usuarioLogado, escopo = null, ip = null) {
+  const ids = [...new Set((Array.isArray(apontamentoIds) ? apontamentoIds : []).map(Number).filter(Boolean))];
+  const erro = (msg, status = 400) => Object.assign(new Error(msg), { status });
+  if (!ids.length) throw erro('Selecione as marcações a vincular.');
+  if (ids.length > 500) throw erro('Limite de 500 marcações por vez.');
+  if (!alocacaoId) throw erro('Escolha a alocação.');
+  if (!String(motivo || '').trim()) throw erro('Informe o motivo do vínculo (fica na auditoria).');
+
+  const [aps] = await pool.query(
+    `SELECT ap.id, ap.candidato_id, ap.alocacao_id, ap.vaga_id, DATE_FORMAT(ap.data_referencia, '%Y-%m-%d') AS data_referencia,
+            c.nome AS candidato_nome
+       FROM ra_apontamentos ap JOIN ra_candidatos c ON c.id = ap.candidato_id
+      WHERE ap.id IN (?)`,
+    [ids]
+  );
+  if (aps.length !== ids.length) throw erro('Marcação não encontrada. Atualize a tela.', 404);
+  const candidatoId = Number(aps[0].candidato_id);
+  if (aps.some((a) => Number(a.candidato_id) !== candidatoId)) throw erro('As marcações precisam ser do mesmo cooperado.');
+  if (aps.some((a) => a.alocacao_id)) {
+    throw erro('Há marcações que já têm alocação. Para trocar a vaga de quem já está alocado, use "Alterar posto / vaga".');
+  }
+
+  const [[aloc]] = await pool.query(
+    `SELECT a.id, a.candidato_id, a.empresa_id, a.vaga_id, a.status, e.nome_empresa, v.cargo
+       FROM ra_alocacoes a LEFT JOIN empresas e ON e.id = a.empresa_id LEFT JOIN parametro_vagas v ON v.id = a.vaga_id
+      WHERE a.id = ?`,
+    [Number(alocacaoId)]
+  );
+  if (!aloc || Number(aloc.candidato_id) !== candidatoId || aloc.status === 'cancelada') {
+    throw erro('Alocação inválida para este cooperado.');
+  }
+  exigirClienteNoEscopo(escopo, aloc.empresa_id);
+
+  const datas = [...new Set(aps.map((a) => a.data_referencia))];
+  await exigirCompetenciaAberta(datas, 'vincular estas marcações');
+  await exigirEdicaoLiberada({ empresaIds: [aloc.empresa_id], datas, usuario: usuarioLogado });
+
+  const destino = `${aloc.nome_empresa ?? 'Cliente'}${aloc.cargo ? ` — ${aloc.cargo}` : ''}`;
+  const conexao = await pool.getConnection();
+  try {
+    await conexao.beginTransaction();
+    const [res] = await conexao.query(
+      `UPDATE ra_apontamentos SET alocacao_id = ?, vaga_id = COALESCE(vaga_id, ?) WHERE id IN (?) AND alocacao_id IS NULL`,
+      [aloc.id, aloc.vaga_id ?? null, ids]
+    );
+    if (res.affectedRows !== ids.length) throw erro('Outra pessoa alterou estas marcações. Atualize a tela e tente de novo.', 409);
+    const valores = aps.map((a) => [a.id, candidatoId, a.candidato_nome, usuarioLogado.id, usuarioLogado.nome,
+      usuarioLogado.tipoUsuario || null, 'edicao', 'alocacao', 'Não alocado', destino, String(motivo).trim(), ip, 'web_supervisao']);
+    await conexao.query(
+      `INSERT INTO supervisao_auditoria_apontamentos
+         (apontamento_id, candidato_id, candidato_nome, usuario_id, usuario_nome, usuario_perfil, acao, campo, valor_anterior, valor_novo, motivo, ip, origem)
+       VALUES ?`,
+      [valores]
+    );
+    await conexao.commit();
+    return { ok: true, vinculadas: ids.length, destino };
+  } catch (err) {
+    await conexao.rollback();
+    throw err;
+  } finally {
+    conexao.release();
+  }
 }

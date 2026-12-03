@@ -11,6 +11,7 @@ import ModalEdicaoApontamento from './ModalEdicaoApontamento';
 import { addDias, agruparJornadas, dataDe, ehAjustado, horaDe, LinhaJornada, msDe, ROTULO_EVENTO } from './jornadaApontamentos';
 import ModalObservacaoApontamento from './ModalObservacaoApontamento';
 import ModalAlteracaoOperacao from './ModalAlteracaoOperacao';
+import ModalVinculoAlocacao from './ModalVinculoAlocacao';
 import { usePermissoes } from '../../../auth/PermissoesContext';
 
 export interface FiltroApontamentos {
@@ -46,7 +47,7 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
   const [busca, setBusca] = useState('');
   const [statusFiltro, setStatusFiltro] = useState<string>(filtroInicial?.status ?? '');
   const [apenasAjustados, setApenasAjustados] = useState(false);
-  const [empresaId, setEmpresaId] = useState<number | ''>(filtroInicial?.empresaId ?? '');
+  const [empresaId, setEmpresaId] = useState<number | '' | 'sem'>(filtroInicial?.empresaId ?? '');
   const [horaInicio, setHoraInicio] = useState('');
   const [horaFim, setHoraFim] = useState('');
   const [clientes, setClientes] = useState<{ id: number; nome_empresa: string }[]>([]);
@@ -64,6 +65,8 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
   const [apontamentoParaObs, setApontamentoParaObs] = useState<ApontamentoDetalhado | null>(null);
   // Alteração de posto/vaga do cooperado (mesmo modal da ficha do cooperado)
   const [alteracaoOperacao, setAlteracaoOperacao] = useState<ApontamentoDetalhado | null>(null);
+  // Jornada com marcações "Não alocado" a vincular a uma alocação (2026-12-03)
+  const [vinculo, setVinculo] = useState<LinhaJornada | null>(null);
   // Menu da coluna Ações: qual jornada e qual ação (escolhe-se a batida na lista)
   const [menuAcao, setMenuAcao] = useState<{ chave: string; top: number; right: number } | null>(null);
 
@@ -216,9 +219,10 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
           <select
             className="filter-select"
             value={empresaId}
-            onChange={(e) => setEmpresaId(e.target.value ? Number(e.target.value) : '')}
+            onChange={(e) => setEmpresaId(e.target.value === 'sem' ? 'sem' : e.target.value ? Number(e.target.value) : '')}
           >
             <option value="">Todos os clientes</option>
+            <option value="sem">Não alocados (vincular)</option>
             {clientes.map((c) => <option key={c.id} value={c.id}>{c.nome_empresa}</option>)}
           </select>
         </div>
@@ -364,6 +368,16 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
                       </td>
                       <td>
                         <div style={{ fontWeight: 500 }}>{ap.empresa_nome || '—'}</div>
+                        {podeEditar && l.batidas.some((b) => !b.alocacao_id) && (
+                          <button
+                            type="button"
+                            onClick={() => setVinculo(l)}
+                            style={{ background: 'none', border: 'none', padding: 0, color: '#2563eb', fontSize: 12, fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                            title="Vincular estas marcações a uma alocação do cooperado"
+                          >
+                            Vincular a uma alocação
+                          </button>
+                        )}
                         <div style={{ fontSize: 12, color: '#64748b' }}>{ap.vaga_cargo || ap.atividade || '—'}</div>
                       </td>
                       <td><Batida ap={l.deslocamento} linha={l} /></td>
@@ -424,9 +438,9 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
                             <button
                               type="button"
                               className="btn-action-obs"
-                              onClick={() => setAlteracaoOperacao(ap)}
-                              title="Alterar posto / vaga do cooperado"
-                              aria-label="Alterar posto / vaga do cooperado"
+                              onClick={() => (l.batidas.some((b) => !b.alocacao_id) ? setVinculo(l) : setAlteracaoOperacao(ap))}
+                              title={l.batidas.some((b) => !b.alocacao_id) ? 'Vincular a uma alocação' : 'Alterar posto / vaga do cooperado'}
+                              aria-label={l.batidas.some((b) => !b.alocacao_id) ? 'Vincular a uma alocação' : 'Alterar posto / vaga do cooperado'}
                             >
                               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                                 <circle cx="9" cy="7" r="4" /><path d="M2 21v-1a6 6 0 0 1 6-6h2" /><polyline points="16 13 19 16 16 19" /><line x1="13" y1="16" x2="22" y2="16" />
@@ -484,6 +498,17 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
         <ModalObservacaoApontamento
           apontamento={apontamentoParaObs}
           onClose={() => setApontamentoParaObs(null)}
+          onSuccess={carregarApontamentos}
+        />
+      )}
+
+      {vinculo && (
+        <ModalVinculoAlocacao
+          candidatoId={vinculo.candidatoId}
+          candidatoNome={vinculo.referencia.candidato_nome || `ID #${vinculo.candidatoId}`}
+          data={vinculo.data}
+          apontamentoIds={vinculo.batidas.filter((b) => !b.alocacao_id).map((b) => b.id)}
+          onClose={() => setVinculo(null)}
           onSuccess={carregarApontamentos}
         />
       )}

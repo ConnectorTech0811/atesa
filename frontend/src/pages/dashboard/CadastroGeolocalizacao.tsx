@@ -185,11 +185,16 @@ const CadastroGeolocalizacao: React.FC = () => {
 
   // Cooperados filtrados conforme o cliente e unidade selecionados
   const cooperadosFiltrados = useMemo(() => {
+    // Além da última alocação, valem as alocações ativas e os plantões lançados nas Escalas (vinculos)
     let list = hierarquia.cooperados;
+    const cliente = Number(clienteSelecionadoId);
+    const local = Number(localSelecionadoId);
     if (localSelecionadoId) {
-      list = list.filter((c) => c.unidade_id === Number(localSelecionadoId) || c.id === Number(cooperadoSelecionadoId));
+      list = list.filter((c) => c.unidade_id === local || c.id === Number(cooperadoSelecionadoId)
+        || (c.vinculos ?? []).some((v) => v.unidade_id === local || (v.unidade_id == null && !!cliente && v.empresa_id === cliente)));
     } else if (clienteSelecionadoId) {
-      list = list.filter((c) => c.empresa_id === Number(clienteSelecionadoId) || c.id === Number(cooperadoSelecionadoId));
+      list = list.filter((c) => c.empresa_id === cliente || c.id === Number(cooperadoSelecionadoId)
+        || (c.vinculos ?? []).some((v) => v.empresa_id === cliente));
     }
     return list;
   }, [hierarquia.cooperados, clienteSelecionadoId, localSelecionadoId, cooperadoSelecionadoId]);
@@ -269,7 +274,8 @@ const CadastroGeolocalizacao: React.FC = () => {
           setLinhaSelecionadaId(geoExistente.id);
         } else {
           // Regra de Herança: Se o cooperado não tiver coordenada própria, vale a coordenada da unidade!
-          const unid = hierarquia.unidades.find((u) => u.id === coop.unidade_id);
+          // Local escolhido na tela vale mais que o da última alocação (cooperado com escala em outro cliente)
+          const unid = hierarquia.unidades.find((u) => u.id === (Number(localSelecionadoId) || coop.unidade_id));
           setNomeLocal(unid ? `${unid.nome_unidade} — ${coop.nome}` : coop.nome);
           if (coop.latitude && coop.longitude) {
             setLatitude(String(coop.latitude));

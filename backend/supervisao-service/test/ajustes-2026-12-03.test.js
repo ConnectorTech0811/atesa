@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { temPermissao, MODULOS_PADRAO } from '../../shared/src/permissoes.js';
-import { exigirDataEditavelEscalista } from '../src/repositories/escalaFaturamentoRepository.js';
+import { exigirDataEditavelEscalista, escolherAlocacao } from '../src/repositories/escalaFaturamentoRepository.js';
 import { exigirClienteNoEscopo, PERFIS_APONTAMENTOS } from '../src/repositories/escopoSupervisao.js';
 import { dataLocalISO } from '../../shared/src/datas.js';
 
@@ -27,4 +27,21 @@ test('escopo da carteira: null libera; fora do Set recusa', () => {
   assert.doesNotThrow(() => exigirClienteNoEscopo(new Set([5]), 5));
   assert.throws(() => exigirClienteNoEscopo(new Set([5]), 6), (e) => e.status === 403);
   assert.throws(() => exigirClienteNoEscopo(new Set([5]), null), (e) => e.status === 403);
+});
+
+test('Escala vincula a alocação ativa do cooperado no cliente da escala, nunca de outro cliente', () => {
+  const ativas = [
+    { id: 1, empresa_id: 10, unidade_id: 100, vaga_id: 1000 }, // ATESA
+    { id: 2, empresa_id: 20, unidade_id: 200, vaga_id: 2000 }, // GRALAB
+    { id: 3, empresa_id: 20, unidade_id: 201, vaga_id: 2001 },
+  ];
+  assert.equal(escolherAlocacao(ativas, { empresaId: 20, vagaId: 2001 }).id, 3);
+  assert.equal(escolherAlocacao(ativas, { empresaId: 20, unidadeId: 200 }).id, 2);
+  assert.equal(escolherAlocacao(ativas, { empresaId: 20 }).id, 2);
+  assert.equal(escolherAlocacao(ativas, { empresaId: 30 }), null);
+  // Alocação informada de outro cliente não vale
+  assert.equal(escolherAlocacao(ativas, { empresaId: 20, alocacaoId: 1 }).id, 2);
+  // Única alocação ativa de outro cliente não é mais usada (caso "Não alocado"/cliente errado)
+  assert.equal(escolherAlocacao([ativas[0]], { empresaId: 20 }), null);
+  assert.equal(escolherAlocacao([ativas[0]], {}).id, 1);
 });

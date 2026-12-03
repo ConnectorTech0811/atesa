@@ -53,3 +53,26 @@ export function exigirClienteNoEscopo(escopo, empresaId) {
     throw Object.assign(new Error('Este cliente não está na carteira de supervisão do seu usuário.'), { status: 403 });
   }
 }
+
+/**
+ * Marcação sem alocação ("Não alocado") entra no escopo da Supervisão quando o cooperado tem alocação ativa
+ * ou plantão lançado (do dia anterior ao seguinte) em um cliente da carteira (2026-12-03).
+ * Trecho SQL para "ap" = ra_apontamentos; params: 2× a lista de clientes.
+ */
+export const SQL_SEM_ALOCACAO_NO_ESCOPO = `(ap.alocacao_id IS NULL AND (
+    EXISTS (SELECT 1 FROM ra_alocacoes xa WHERE xa.candidato_id = ap.candidato_id AND xa.status = 'ativa' AND xa.empresa_id IN (?))
+    OR EXISTS (SELECT 1 FROM supervisao_escalas xs LEFT JOIN supervisao_pacientes xp ON xp.id = xs.paciente_id
+                WHERE xs.candidato_id = ap.candidato_id AND xs.status <> 'cancelada'
+                  AND xs.data BETWEEN DATE_SUB(ap.data_referencia, INTERVAL 1 DAY) AND DATE_ADD(ap.data_referencia, INTERVAL 1 DAY)
+                  AND COALESCE(xs.empresa_id, xp.empresa_id) IN (?))))`;
+
+/** A marcação sem alocação pertence a algum cliente do escopo (regra acima)? */
+export async function semAlocacaoNoEscopo(apontamentoId, escopo) {
+  if (!escopo || !escopo.size) return !escopo;
+  const lista = [...escopo];
+  const [[r]] = await pool.query(
+    `SELECT 1 AS ok FROM ra_apontamentos ap WHERE ap.id = ? AND ${SQL_SEM_ALOCACAO_NO_ESCOPO}`,
+    [Number(apontamentoId), lista, lista]
+  );
+  return Boolean(r);
+}
