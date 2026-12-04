@@ -630,6 +630,28 @@ export function garantirEstruturaPagamentos() {
       } catch (err) {
         if (err?.code !== 'ER_DUP_FIELDNAME') throw err;
       }
+      // 2026-12-04: Bradesco, Santander e Sicredi (CNAB 240 FEBRABAN) — convênio, DV da agência, tipo de
+      // serviço de TED/PIX, número sequencial do arquivo (NSA) e tarifa de TED descontada do cooperado.
+      const novasColunas = [
+        `ALTER TABLE financeiro_contas_pagadoras ADD COLUMN convenio VARCHAR(20) NULL`,
+        `ALTER TABLE financeiro_contas_pagadoras ADD COLUMN agencia_dv CHAR(1) NULL`,
+        `ALTER TABLE financeiro_contas_pagadoras ADD COLUMN tipo_pagamento_outros CHAR(2) NULL`,
+        `ALTER TABLE financeiro_contas_pagadoras ADD COLUMN nsa INT NOT NULL DEFAULT 0`,
+        `ALTER TABLE financeiro_contas_pagadoras ADD COLUMN tarifa_ted DECIMAL(8,2) NOT NULL DEFAULT 0`,
+        `ALTER TABLE pagamento_lote_itens ADD COLUMN tarifa DECIMAL(8,2) NOT NULL DEFAULT 0`,
+        `ALTER TABLE pagamento_lotes ADD COLUMN nsa INT NULL`,
+        `ALTER TABLE pagamento_lotes ADD COLUMN arquivo_nome VARCHAR(60) NULL`,
+        // Titularidade: o crédito pode ir para conta de terceiro (resposta do cliente em 2026-12-04)
+        `ALTER TABLE ra_dados_bancarios ADD COLUMN titular_nome VARCHAR(150) NULL`,
+        `ALTER TABLE ra_dados_bancarios ADD COLUMN titular_documento VARCHAR(14) NULL`,
+      ];
+      for (const sql of novasColunas) {
+        try {
+          await pool.query(sql);
+        } catch (err) {
+          if (err?.code !== 'ER_DUP_FIELDNAME' && err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+        }
+      }
     })().catch((err) => {
       inicializadoPagamentos = null;
       console.error('[financeiro] Erro ao criar tabelas de pagamentos:', err?.message);

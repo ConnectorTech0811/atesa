@@ -430,6 +430,8 @@ export interface PagamentoCooperado {
   dados_bancarios: Record<string, string | null> | null;
   banco: string | null; codigo_banco: string | null; agencia: string | null; conta: string | null; digito: string | null; tipo_conta: string | null; chave_pix: string | null; tipo_pix: string | null;
   cpf: string | null;
+  /** Conta de terceiro: titular diferente do cooperado (vazio = conta própria) */
+  conta_titular_nome?: string | null; conta_titular_documento?: string | null;
   solicitacao_em: string | null;
   solicitacao_por_nome: string | null;
   liberado_por_nome: string | null;
@@ -445,10 +447,10 @@ export interface DetalhePagamento {
 }
 export interface LotePagamento {
   id: number; codigo: string; banco_codigo: string | null; modalidade: 'credito_conta' | 'ted' | 'pix'; leiaute: string; situacao: string; documento_id: number | null; sha256: string | null;
-  total_itens: number; valor_total: string; data_pagamento?: string | null; gerado_por_nome: string | null; gerado_em: string; enviado_por_nome: string | null; enviado_em: string | null; motivo_cancelamento: string | null;
+  total_itens: number; valor_total: string; data_pagamento?: string | null; nsa?: number | null; arquivo_nome?: string | null; gerado_por_nome: string | null; gerado_em: string; enviado_por_nome: string | null; enviado_em: string | null; motivo_cancelamento: string | null;
   itens_pendentes?: string; itens_confirmados?: string; itens_rejeitados?: string;
 }
-export interface ItemLote { id: number; pagamento_id: number; pagamento_codigo: string; cooperado_nome: string; valor: string; favorecido: Record<string, string | null>; situacao: string; ocorrencia_codigo: string | null; ocorrencia_descricao: string | null }
+export interface ItemLote { id: number; pagamento_id: number; pagamento_codigo: string; cooperado_nome: string; valor: string; tarifa?: string; favorecido: Record<string, string | null>; situacao: string; ocorrencia_codigo: string | null; ocorrencia_descricao: string | null }
 
 export const montarFilaPagamentos = (competencia: string) => apiPost<{ ok: boolean; criados: number; atualizados: number; avisos: string[] }>(`${FIN}/pagamentos/montar`, { competencia });
 export const atualizarPendenciasFila = (competencia?: string) => apiPost<{ ok: boolean; atualizados: number }>(`${FIN}/pagamentos/atualizar-pendencias`, { competencia });
@@ -462,7 +464,7 @@ export const confirmarPagamentosCooperados = (d: { ids: number[]; dataPagamento:
 export const salvarDadosBancariosCooperado = (candidatoId: number, d: Record<string, unknown>) => apiPut<{ ok: boolean; atualizados: number }>(`${FIN}/cooperados/${candidatoId}/dados-bancarios`, d);
 export const solicitarDadosBancarios = (pagamentoId: number, mensagem?: string) => apiPost<{ ok: boolean; id: number }>(`${FIN}/pagamentos/${pagamentoId}/solicitar-dados-bancarios`, { mensagem });
 export const listarLotesPagamento = () => apiGet<LotePagamento[]>(`${FIN}/lotes`);
-export const criarLotePagamento = (d: { modalidade: string; bancoCodigo?: string; pagamentoIds: number[]; dataPagamento?: string }) => postComDetalhes<{ ok: boolean; id: number; codigo: string; leiaute: string; aviso: string | null }>(`${FIN}/lotes`, d);
+export const criarLotePagamento = (d: { modalidade: string; bancoCodigo?: string; pagamentoIds: number[]; dataPagamento?: string }) => postComDetalhes<{ ok: boolean; id: number; codigo: string; leiaute: string; aviso: string | null; arquivo: string; nsa: number | null; tarifaTed: number | null }>(`${FIN}/lotes`, d);
 export const obterLotePagamento = (id: number) => apiGet<{ lote: LotePagamento; itens: ItemLote[] }>(`${FIN}/lotes/${id}`);
 export const marcarLoteEnviado = (id: number) => apiPost<{ ok: boolean }>(`${FIN}/lotes/${id}/enviado`, {});
 export const cancelarLotePagamento = (id: number, motivo: string) => apiPost<{ ok: boolean }>(`${FIN}/lotes/${id}/cancelar`, { motivo });
@@ -475,11 +477,16 @@ export const importarRetornoPagamentos = (arquivo: { nomeArquivo: string; conteu
   postComDetalhes<ResultadoRetornoPagamentos>(`${FIN}/lotes/retorno`, { arquivo });
 export interface ContaPagadora {
   banco_codigo: string; cnpj: string; razao_social: string; agencia: string; conta: string; dac: string; tipo_pagamento: string;
+  tipo_pagamento_outros?: string | null; convenio?: string | null; agencia_dv?: string | null; nsa?: number; tarifa_ted?: string | number;
   endereco: string | null; numero: string | null; complemento: string | null; cidade: string | null; cep: string | null; uf: string | null;
   atualizado_por_nome: string | null; atualizado_em: string | null;
 }
 export const obterContaPagadora = (banco: string) =>
-  apiGet<{ conta: ContaPagadora | null; problemas: string[]; tiposPagamento: Record<string, string> }>(`${FIN}/contas-pagadoras/${banco}`);
+  apiGet<{ conta: ContaPagadora | null; problemas: string[]; tiposPagamento: Record<string, string>; bancos: BancoRemessa[] }>(`${FIN}/contas-pagadoras/${banco}`);
+/** Bancos com leiaute de remessa CNAB 240 (Itaú, Bradesco, Santander e Sicredi). */
+export interface BancoRemessa {
+  codigo: string; rotulo: string; modalidades: ('credito_conta' | 'ted' | 'pix')[]; tiposPagamento: Record<string, string>; convenio: string | null; usaAgenciaDv: boolean;
+}
 export const salvarContaPagadora = (banco: string, d: Record<string, unknown>) => postComDetalhes<{ ok: boolean }>(`${FIN}/contas-pagadoras/${banco}`, d, 'PUT');
 
 // ── Contas a pagar ──────────────────────────────────────────────────────────

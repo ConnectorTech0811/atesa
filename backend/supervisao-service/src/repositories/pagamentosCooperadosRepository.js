@@ -67,7 +67,8 @@ export function calcularPendencias({ cooperado, bloqueiosAtivos, dadosBancarios,
   const add = (codigo, detalhe) => lista.push({ codigo, excepcionavel: PENDENCIAS[codigo].excepcionavel, descricao: detalhe || PENDENCIAS[codigo].texto });
   if (!dadosBancarios) add('sem_dados_bancarios');
   else {
-    const v = validarDadosBancarios(dadosBancarios, null, cooperado.cpf);
+    // Conta de terceiro: a chave PIX CPF/CNPJ é conferida com o documento do titular da conta
+    const v = validarDadosBancarios(dadosBancarios, null, dadosBancarios.titular_documento || cooperado.cpf);
     if (!v.valido) add('dados_bancarios_invalidos', `Dados bancários inválidos: ${v.problemas.join(' ')}`);
   }
   if (liquido <= 0) add('liquido_nao_positivo');
@@ -501,6 +502,7 @@ export async function listarFila({ id, competencia, situacao, candidatoId, tipo 
   await garantirEstruturaPagamentos();
   let sql = `SELECT p.*, c.nome AS cooperado_nome, c.matricula, c.status AS status_cadastro, c.cpf,
                     b.banco, b.codigo_banco, b.agencia, b.conta, b.digito, b.tipo_conta, b.chave_pix, b.tipo_pix,
+                    b.titular_nome AS conta_titular_nome, b.titular_documento AS conta_titular_documento,
                     s.criado_em AS solicitacao_em, s.criado_por_nome AS solicitacao_por_nome
                FROM cooperado_pagamentos p
                JOIN ra_candidatos c ON c.id = p.candidato_id
@@ -573,7 +575,8 @@ export async function liberarPagamento(id, { excecao, motivo } = {}, usuario, { 
     }
     const [[coop]] = await conn.query(`SELECT nome, cpf FROM ra_candidatos WHERE id = ?`, [p.candidato_id]);
     const [[banco]] = await conn.query(`SELECT * FROM ra_dados_bancarios WHERE candidato_id = ?`, [p.candidato_id]);
-    const foto = fotoDadosBancarios(banco, { nome: coop.nome, documento: coop.cpf });
+    // Conta própria ou de terceiro: o favorecido da remessa é o titular da conta
+    const foto = fotoDadosBancarios(banco, { nome: banco?.titular_nome || coop.nome, documento: banco?.titular_documento || coop.cpf });
     await conn.query(
       `UPDATE cooperado_pagamentos SET situacao = 'liberado', dados_bancarios = ?, excecao = ?, excecao_motivo = ?, excecao_por_id = ?, excecao_por_nome = ?,
               liberado_por_id = ?, liberado_por_nome = ?, liberado_em = NOW(), motivo_situacao = NULL WHERE id = ?`,
@@ -699,7 +702,11 @@ export async function salvarDadosBancariosCooperado(candidatoId, d = {}, usuario
     banco: texto(d.banco, 100), codigo_banco: String(d.codigoBanco ?? '').replace(/\D/g, '') || null, agencia: String(d.agencia ?? '').replace(/\D/g, '') || null,
     conta: String(d.conta ?? '').replace(/\D/g, '') || null, digito: texto(d.digito, 2)?.toUpperCase() ?? null, tipo_conta: d.tipoConta || 'corrente',
     chave_pix: texto(normalizarChavePix(d.chavePix, tipoPix), 150), tipo_pix: tipoPix,
+    titular_nome: texto(d.titularNome, 150) || null,
+    titular_documento: String(d.titularDocumento ?? '').replace(/\D/g, '') || null,
   };
+  if (b.titular_documento && ![11, 14].includes(b.titular_documento.length)) throw erro(400, 'CPF/CNPJ do titular da conta inválido.');
+  if (Boolean(b.titular_documento) !== Boolean(b.titular_nome)) throw erro(400, 'Conta de terceiro: informe o nome e o CPF/CNPJ do titular.');
   const temConta = b.codigo_banco || b.agencia || b.conta;
   if (!temConta && !b.chave_pix) throw erro(400, 'Informe a conta bancária ou uma chave PIX.');
   if (temConta) {
@@ -712,7 +719,7 @@ export async function salvarDadosBancariosCooperado(candidatoId, d = {}, usuario
     if (c.tipo_contratacao === 'interno' && !podeVerInterno) throw erro(403, 'Dados de cooperado interno só podem ser alterados por usuários autorizados.');
     if (b.chave_pix) {
       if (!TIPOS_PIX_COOPERADO.includes(tipoPix)) throw erro(400, 'Tipo da chave PIX inválido para cooperado.');
-      const p = problemasChavePix(b.chave_pix, tipoPix, c.cpf);
+      const p = problemasChavePix(b.chave_pix, tipoPix, b.titular_documento || c.cpf);
       if (p.length) throw erro(400, p.join(' '), { detalhes: p });
     } else b.tipo_pix = null;
     const [[atual]] = await conn.query(`SELECT * FROM ra_dados_bancarios WHERE candidato_id = ? FOR UPDATE`, [c.id]);

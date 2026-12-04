@@ -6,10 +6,10 @@ import {
   DetalhePagamento, ErroComDetalhes, ItemLote, LotePagamento, PagamentoCooperado, PendenciaPagamento, adiarCompensacao, atualizarPendenciasFila, baixarDocumentoFinanceiro,
   cancelarLotePagamento, cancelarPagamentoCooperado, confirmarPagamentoCooperado, confirmarPagamentosCooperados, criarLotePagamento, desfazerLiberacao, liberarPagamentoCooperado,
   listarFilaPagamentos, listarLotesPagamento, marcarLoteEnviado, montarFilaPagamentos, obterLotePagamento, obterPagamentoCooperado, registrarOcorrenciaLote,
-  salvarDadosBancariosCooperado, solicitarDadosBancarios, importarRetornoPagamentos, obterContaPagadora, salvarContaPagadora, ResultadoRetornoPagamentos,
+  salvarDadosBancariosCooperado, solicitarDadosBancarios, importarRetornoPagamentos, obterContaPagadora, salvarContaPagadora, ResultadoRetornoPagamentos, BancoRemessa,
 } from '../../../api/financeiroApi';
 import ModalFormulario, { ValoresFormulario } from './ModalFormulario';
-import { camposBancarios, soDigitos } from './camposBancarios';
+import { camposBancarios, mascaraDocumento, soDigitos, validarDocumento } from './camposBancarios';
 
 const competenciaAnterior = (() => {
   const [a, m] = dataLocalISO().split('-').map(Number);
@@ -51,8 +51,16 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
   const [modal, setModal] = useState<React.ComponentProps<typeof ModalFormulario> | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [retorno, setRetorno] = useState<ResultadoRetornoPagamentos | null>(null);
-  const [problemasContaItau, setProblemasContaItau] = useState<string[] | null>(null);
-  useEffect(() => { obterContaPagadora('341').then((r) => setProblemasContaItau(r.problemas)).catch(() => setProblemasContaItau(null)); }, []);
+  // Situação da conta pagadora de cada banco com remessa (Itaú, Bradesco, Santander, Sicredi)
+  const [contasBancos, setContasBancos] = useState<{ banco: BancoRemessa; problemas: string[] }[]>([]);
+  const carregarContas = async () => {
+    try {
+      const { bancos } = await obterContaPagadora('341');
+      const lista = await Promise.all(bancos.map(async (b) => ({ banco: b, problemas: (await obterContaPagadora(b.codigo)).problemas })));
+      setContasBancos(lista);
+    } catch { setContasBancos([]); }
+  };
+  useEffect(() => { carregarContas(); }, []);
 
   const carregar = async () => {
     try {
@@ -82,8 +90,16 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
     abrir({
       titulo: `Dados bancários — ${p.cooperado_nome}`,
       descricao: 'Informe a conta bancária ou a chave PIX. A alteração vai para a ficha do cooperado e fica no histórico. Depois, libere o pagamento.',
-      campos: [{ nome: 'banco', rotulo: 'Banco', tipo: 'banco', campoCodigo: 'codigoBanco' }, ...camposBancarios({ tiposPix: ['cpf', 'email', 'telefone', 'aleatoria'], documentoTitular: p.cpf })],
-      valoresIniciais: { banco: p.banco ?? '', codigoBanco: p.codigo_banco ?? '', agencia: p.agencia ?? '', conta: p.conta ?? '', digito: p.digito ?? '', tipoConta: p.tipo_conta ?? '', tipoPix: p.tipo_pix ?? '', chavePix: p.chave_pix ?? '' },
+      campos: [
+        { nome: 'banco', rotulo: 'Banco', tipo: 'banco', campoCodigo: 'codigoBanco' },
+        // Conta de terceiro (o cliente aceita crédito em conta de outra pessoa): a chave PIX CPF é conferida no servidor
+        ...camposBancarios({ tiposPix: ['cpf', 'email', 'telefone', 'aleatoria'], documentoTitular: null }),
+        { nome: 'titularNome', rotulo: 'Titular da conta (só se não for o cooperado)', largura: 'metade', ajuda: 'Deixe em branco quando a conta é do próprio cooperado.' },
+        { nome: 'titularDocumento', rotulo: 'CPF/CNPJ do titular', largura: 'metade', numerico: true, formatar: mascaraDocumento,
+          validar: (v, x) => (x.titularNome && !v ? 'Informe o CPF/CNPJ do titular.' : v ? validarDocumento(v) : null) },
+      ],
+      valoresIniciais: { banco: p.banco ?? '', codigoBanco: p.codigo_banco ?? '', agencia: p.agencia ?? '', conta: p.conta ?? '', digito: p.digito ?? '', tipoConta: p.tipo_conta ?? '', tipoPix: p.tipo_pix ?? '', chavePix: p.chave_pix ?? '',
+        titularNome: p.conta_titular_nome ?? '', titularDocumento: p.conta_titular_documento ?? '' },
       acao: (v) => salvarDadosBancariosCooperado(p.candidato_id, v),
       sucesso: 'Dados bancários salvos.',
     });
@@ -110,38 +126,54 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
     });
   };
 
-  const editarContaItau = async () => {
+  /** Conta pagadora (convênio) da cooperativa no banco escolhido. */
+  const editarConta = async (codigo: string) => {
     try {
-      const { conta, tiposPagamento } = await obterContaPagadora('341');
+      const { conta, tiposPagamento, bancos } = await obterContaPagadora(codigo);
+      const info = bancos.find((b) => b.codigo === codigo);
+      const itau = codigo === '341';
+      const temTed = info?.modalidades.includes('ted') || info?.modalidades.includes('pix');
+      const opcoesTipo = Object.entries(tiposPagamento).map(([valor, rotulo]) => ({ valor, rotulo: `${valor} — ${rotulo}` }));
       abrir({
-        titulo: 'Conta pagadora no Itaú (SISPAG)',
-        descricao: 'Conta da ATESA que será debitada nas remessas do Itaú. Os dados vêm do contrato SISPAG com o banco. Agência e conta sem o dígito; o dígito vai no campo DAC.',
+        titulo: `Conta pagadora — ${info?.rotulo ?? codigo}`,
+        descricao: <>Conta da cooperativa debitada nas remessas deste banco, com os dados do convênio. Agência e conta sem o dígito.
+          {' '}Modalidades do leiaute: {info?.modalidades.map((m) => MODALIDADES.find((x) => x.valor === m)?.rotulo ?? m).join(', ')}.</>,
         campos: [
           { nome: 'cnpj', rotulo: 'CNPJ da empresa pagadora', obrigatorio: true, numerico: true, formatar: soDigitos(14), largura: 'metade' },
           { nome: 'razaoSocial', rotulo: 'Nome da empresa (como no banco)', obrigatorio: true, largura: 'metade' },
-          { nome: 'agencia', rotulo: 'Agência (4 dígitos)', obrigatorio: true, numerico: true, formatar: soDigitos(4), largura: 'metade' },
-          { nome: 'conta', rotulo: 'Conta (sem o dígito)', obrigatorio: true, numerico: true, formatar: soDigitos(6), largura: 'metade' },
-          { nome: 'dac', rotulo: 'DAC (dígito da conta)', obrigatorio: true, numerico: true, formatar: soDigitos(1), largura: 'metade' },
-          { nome: 'tipoPagamento', rotulo: 'Tipo de pagamento SISPAG', tipo: 'select', obrigatorio: true, largura: 'metade',
-            opcoes: Object.entries(tiposPagamento).map(([valor, rotulo]) => ({ valor, rotulo: `${valor} — ${rotulo}` })), ajuda: 'Confirme com o Itaú o tipo contratado para o repasse aos cooperados.' },
+          ...(info?.convenio ? [{ nome: 'convenio', rotulo: 'Código do convênio', obrigatorio: true, ajuda: info.convenio } as const] : []),
+          { nome: 'agencia', rotulo: 'Agência (sem o dígito)', obrigatorio: true, numerico: true, formatar: soDigitos(itau ? 4 : 5), largura: 'metade' },
+          ...(info?.usaAgenciaDv ? [{ nome: 'agenciaDv', rotulo: 'Dígito da agência (se houver)', largura: 'metade' } as const] : []),
+          { nome: 'conta', rotulo: 'Conta (sem o dígito)', obrigatorio: true, numerico: true, formatar: soDigitos(itau ? 6 : 12), largura: 'metade' },
+          { nome: 'dac', rotulo: 'Dígito da conta', obrigatorio: true, largura: 'metade' },
+          ...(codigo === '033' ? [] : [{ nome: 'tipoPagamento', rotulo: 'Tipo de pagamento — crédito em conta', tipo: 'select', obrigatorio: true, largura: 'metade', opcoes: opcoesTipo,
+            ajuda: itau ? 'Salários (30) só vale para crédito em conta no Itaú.' : 'Confirme com o banco o tipo contratado.' } as const]),
+          ...(temTed ? [{ nome: 'tipoPagamentoOutros', rotulo: 'Tipo de pagamento — TED/PIX', tipo: 'select', largura: 'metade',
+            opcoes: opcoesTipo.filter((o) => o.valor !== '30'), ajuda: 'Padrão: 20 — Fornecedores.' } as const] : []),
+          ...(temTed ? [{ nome: 'tarifaTed', rotulo: 'Tarifa de TED cobrada do cooperado (R$)', largura: 'metade', placeholder: '12,00',
+            ajuda: 'Descontada do valor creditado em pagamentos por TED (outros bancos). Crédito no mesmo banco é isento.' } as const] : []),
+          ...(itau ? [] : [{ nome: 'nsa', rotulo: 'Último número de arquivo (NSA) enviado', numerico: true, formatar: soDigitos(6), largura: 'metade',
+            ajuda: codigo === '033' ? 'A próxima remessa usa este número + 1. No Santander, NSA de 1 a 10 é processado como teste (se contratado).'
+              : 'A próxima remessa usa este número + 1. Para continuar a numeração do sistema anterior, informe o último NSA usado.' } as const]),
           { nome: 'endereco', rotulo: 'Endereço', largura: 'metade' }, { nome: 'numero', rotulo: 'Número', largura: 'metade' },
           { nome: 'complemento', rotulo: 'Complemento', largura: 'metade' }, { nome: 'cidade', rotulo: 'Cidade', largura: 'metade' },
           { nome: 'cep', rotulo: 'CEP', numerico: true, formatar: soDigitos(8), largura: 'metade' }, { nome: 'uf', rotulo: 'UF', largura: 'metade' },
         ],
         valoresIniciais: {
-          cnpj: conta?.cnpj ?? '', razaoSocial: conta?.razao_social ?? '', agencia: conta?.agencia ?? '', conta: conta?.conta ?? '', dac: conta?.dac ?? '',
-          tipoPagamento: conta?.tipo_pagamento ?? '20', endereco: conta?.endereco ?? '', numero: conta?.numero ?? '', complemento: conta?.complemento ?? '',
-          cidade: conta?.cidade ?? '', cep: conta?.cep ?? '', uf: conta?.uf ?? '',
+          cnpj: conta?.cnpj ?? '', razaoSocial: conta?.razao_social ?? '', convenio: conta?.convenio ?? '', agencia: conta?.agencia ?? '', agenciaDv: conta?.agencia_dv ?? '',
+          conta: conta?.conta ?? '', dac: conta?.dac ?? '', tipoPagamento: conta?.tipo_pagamento ?? (itau ? '30' : '20'), tipoPagamentoOutros: conta?.tipo_pagamento_outros ?? '20',
+          tarifaTed: conta?.tarifa_ted != null ? String(conta.tarifa_ted).replace('.', ',') : '12,00', nsa: conta?.nsa != null ? String(conta.nsa) : '',
+          endereco: conta?.endereco ?? '', numero: conta?.numero ?? '', complemento: conta?.complemento ?? '', cidade: conta?.cidade ?? '', cep: conta?.cep ?? '', uf: conta?.uf ?? '',
         },
         rotuloConfirmar: 'Salvar',
-        acao: async (v) => { await salvarContaPagadora('341', v); setProblemasContaItau((await obterContaPagadora('341')).problemas); },
+        acao: async (v) => { await salvarContaPagadora(codigo, v); await carregarContas(); },
         sucesso: 'Conta pagadora salva.',
       });
     } catch (err) { showToast(err instanceof Error ? err.message : 'Erro ao carregar a conta pagadora.', 'error'); }
   };
   const importarRetorno = () => abrir({
-    titulo: 'Importar retorno do banco (Itaú SISPAG)',
-    descricao: 'Envie o arquivo retorno que o Itaú disponibiliza depois de processar a remessa. Pagamentos efetuados ficam "pagos", rejeitados voltam para correção e agendados continuam aguardando. Pode importar o mesmo arquivo de novo: o que já foi tratado é ignorado.',
+    titulo: 'Importar retorno do banco',
+    descricao: 'Envie o arquivo retorno (Itaú, Bradesco, Santander ou Sicredi) que o banco disponibiliza depois de processar a remessa. O banco é reconhecido pelo próprio arquivo. Pagamentos efetuados ficam "pagos", rejeitados voltam para correção e agendados continuam aguardando. Pode importar o mesmo arquivo de novo: o que já foi tratado é ignorado.',
     campos: [{ nome: 'arquivo', rotulo: 'Arquivo retorno (.ret ou .txt)', tipo: 'arquivo', aceitar: '.ret,.txt,.RET,.TXT', obrigatorio: true }],
     rotuloConfirmar: 'Importar',
     acao: async (v) => {
@@ -230,16 +262,19 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
             })}>Marcar como pagos</button>
             <button type="button" className="btn-save-ajuste" disabled={ocupado || marcados.size === 0} onClick={() => abrir({
               titulo: 'Gerar lote de pagamento',
-              descricao: 'Banco pagador 341 (Itaú) com a conta pagadora cadastrada: gera o arquivo de remessa SISPAG (CNAB 240) para enviar pelo Itaú Empresas. Outros bancos: planilha de conferência (CSV) para pagamento no internet banking. Gerar o lote não conclui os pagamentos: eles ficam pagos com o retorno do banco ou a confirmação de cada item.',
+              descricao: 'Com a conta pagadora do banco cadastrada, gera o arquivo de remessa CNAB 240 para enviar pelo internet banking: Itaú (crédito em conta, TED, PIX), Bradesco (crédito em conta, TED), Santander (crédito em conta — folha) e Sicredi (crédito em conta, TED, PIX). Sem conta cadastrada ou em outro banco: planilha de conferência (CSV). Em TED, a tarifa cadastrada na conta pagadora é descontada do valor creditado. Gerar o lote não conclui os pagamentos: eles ficam pagos com o retorno do banco ou a confirmação de cada item.',
               campos: [
                 { nome: 'modalidade', rotulo: 'Modalidade', tipo: 'select', obrigatorio: true, opcoes: MODALIDADES },
-                { nome: 'bancoCodigo', rotulo: 'Banco pagador (código)', placeholder: 'Ex: 341', ajuda: 'Obrigatório para crédito em conta. 341 = remessa Itaú.', numerico: true, formatar: soDigitos(3) },
+                { nome: 'bancoCodigo', rotulo: 'Banco pagador', tipo: 'select', obrigatorio: true,
+                  opcoes: [{ valor: '341', rotulo: '341 — Itaú' }, { valor: '237', rotulo: '237 — Bradesco' }, { valor: '033', rotulo: '033 — Santander' }, { valor: '748', rotulo: '748 — Sicredi' }],
+                  ajuda: 'Conta da cooperativa que será debitada. Crédito em conta exige favorecido com conta no mesmo banco.' },
                 { nome: 'dataPagamento', rotulo: 'Data do pagamento', tipo: 'data', obrigatorio: true },
               ],
               valoresIniciais: { modalidade: 'pix', bancoCodigo: '341', dataPagamento: dataLocalISO() },
               acao: async (v) => {
                 const r = await criarLotePagamento({ modalidade: v.modalidade, bancoCodigo: v.bancoCodigo || undefined, pagamentoIds: [...marcados], dataPagamento: v.dataPagamento });
                 if (r.aviso) showToast(r.aviso, 'warning');
+                else showToast(`Remessa ${r.arquivo}${r.nsa ? ` (NSA ${r.nsa})` : ''} gerada${r.tarifaTed ? `; tarifa de TED de R$ ${r.tarifaTed.toFixed(2).replace('.', ',')} descontada de cada pagamento` : ''}.`, 'success');
               },
               sucesso: 'Lote gerado.',
             })}>Gerar lote</button>
@@ -349,15 +384,22 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
           <div>
             <h3 className="table-card-title">Lotes de pagamento / remessas</h3>
             <p style={{ margin: '4px 0 0 0', fontSize: 13, color: '#64748b' }}>
-              Itaú (341): remessa SISPAG CNAB 240 e leitura automática do retorno. Bradesco, Santander e Sicredi: planilha de conferência, com confirmação item a item.
+              Remessa CNAB 240 e leitura automática do retorno: Itaú, Bradesco, Santander (folha) e Sicredi. O arquivo é baixado aqui e enviado pelo internet banking.
               Cada pagamento só fica "pago" com o retorno do banco ou a confirmação do item. Um pagamento não pode estar em dois lotes ativos.
             </p>
-            {problemasContaItau && problemasContaItau.length > 0 && (
-              <p style={{ margin: '4px 0 0 0', fontSize: 12, color: '#92400e' }}>Conta pagadora do Itaú incompleta: {problemasContaItau.join(' ')} Até ser cadastrada, lotes do Itaú geram a planilha de conferência.</p>
-            )}
+            {contasBancos.filter((c) => c.problemas.length > 0).map((c) => (
+              <p key={c.banco.codigo} style={{ margin: '4px 0 0 0', fontSize: 12, color: '#92400e' }}>
+                {c.banco.rotulo}: conta pagadora incompleta ({c.problemas.join(' ')}). Até ser cadastrada, lotes deste banco geram a planilha de conferência.
+              </p>
+            ))}
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn-action-edit" disabled={ocupado} onClick={editarContaItau}>Conta pagadora Itaú</button>
+            {contasBancos.map((c) => (
+              <button key={c.banco.codigo} type="button" className="btn-action-edit" disabled={ocupado} onClick={() => editarConta(c.banco.codigo)}
+                title={c.problemas.length ? `Incompleta: ${c.problemas.join(' ')}` : 'Conta pagadora cadastrada'}>
+                Conta {c.banco.rotulo.split(' (')[0]} {c.problemas.length ? '⚠' : '✓'}
+              </button>
+            ))}
             <button type="button" className="btn-action-view" disabled={ocupado} onClick={importarRetorno}>Importar retorno do banco</button>
           </div>
         </div>
@@ -406,7 +448,7 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
                               <tr key={i.id}>
                                 <td>{i.pagamento_codigo}</td><td>{i.cooperado_nome}</td>
                                 <td>{l.modalidade === 'pix' ? `PIX ${i.favorecido.tipo_pix}: ${i.favorecido.chave_pix}` : `${i.favorecido.codigo_banco} ag ${i.favorecido.agencia} cc ${i.favorecido.conta}-${i.favorecido.digito}`}</td>
-                                <td style={{ textAlign: 'right' }}>{moeda(i.valor)}</td>
+                                <td style={{ textAlign: 'right' }}>{moeda(i.valor)}{Number(i.tarifa || 0) > 0 && <div style={{ color: '#64748b' }}>tarifa TED {moeda(i.tarifa!)}</div>}</td>
                                 <td>{i.situacao}{i.ocorrencia_descricao && ` — ${i.ocorrencia_codigo ? `${i.ocorrencia_codigo} ` : ''}${i.ocorrencia_descricao}`}</td>
                                 <td style={{ whiteSpace: 'nowrap' }}>{i.situacao === 'incluido' && l.situacao !== 'cancelado' && (
                                   <>

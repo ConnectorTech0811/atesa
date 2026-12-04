@@ -1,8 +1,11 @@
 // ── Lotes de pagamento e arquivos de remessa ────────────────────────────────
-// Leiautes cadastrados (LEIAUTES_REMESSA, chave "banco:modalidade"): Itaú SISPAG CNAB 240 (manual de
-// maio/2022) para crédito em conta, TED e PIX. A remessa só é gerada com a conta pagadora do banco
-// cadastrada (financeiro_contas_pagadoras). Demais bancos (Bradesco, Santander, Sicredi) e Itaú sem
-// conta pagadora geram a PLANILHA DE CONFERÊNCIA (CSV) para pagamento pelo internet banking.
+// Leiautes cadastrados (LEIAUTES_REMESSA, chave "banco:modalidade"): Itaú SISPAG CNAB 240 (crédito em conta,
+// TED e PIX); Bradesco Multipag (crédito em conta e TED), Santander Folha (crédito em conta) e Sicredi
+// (crédito em conta, TED e PIX) no padrão FEBRABAN (bancos/febraban240.js, 2026-12-04). A remessa só é gerada
+// com a conta pagadora do banco cadastrada (financeiro_contas_pagadoras); sem ela, ou com banco/modalidade
+// sem leiaute, é gerada a PLANILHA DE CONFERÊNCIA (CSV) para pagamento pelo internet banking.
+// Envio manual: o arquivo é baixado e enviado pelo internet banking (sem VAN/SFTP).
+// Tarifa de TED (conta pagadora): descontada do valor creditado ao cooperado e registrada no item do lote.
 //
 // Gerar o lote NÃO conclui pagamentos: eles ficam "em lote" até a confirmação (comprovante ou
 // retorno do banco) ou a rejeição, item a item.
@@ -11,6 +14,7 @@ import { pool } from '../config/database.js';
 import { r2, erro, texto, emTransacao, garantirEstruturaPagamentos, auditarFin, salvarDocumento, decodificarArquivo, dataISO } from './financeiroComum.js';
 import { validarDadosBancarios, cnpjValido } from './dadosBancarios.js';
 import * as itau from './bancos/itauSispag.js';
+import * as febraban from './bancos/febraban240.js';
 import { confirmarPagamentoConn, rejeitarPagamentoConn } from './pagamentosCooperadosRepository.js';
 
 export const MODALIDADES = ['credito_conta', 'ted', 'pix'];
@@ -19,21 +23,48 @@ export const MODALIDADES = ['credito_conta', 'ted', 'pix'];
  * Geradores por "banco:modalidade": { versao, validarItem(favorecido, modalidade) => problemas[],
  * gerar({ lote, itens, conta, dataPagamento }) => Buffer }.
  */
-const geradorItau = { versao: itau.VERSAO, validarItem: itau.problemasItem, gerar: itau.gerarRemessa };
-export const LEIAUTES_REMESSA = {
-  '341:credito_conta': geradorItau,
-  '341:ted': geradorItau,
-  '341:pix': geradorItau,
+const geradorItau = {
+  versao: itau.VERSAO, validarItem: itau.problemasItem, gerar: itau.gerarRemessa, problemasConta: itau.problemasContaPagadora,
+  tiposPagamento: itau.TIPOS_PAGAMENTO, modalidades: MODALIDADES, nomeArquivo: (_c, codigo) => `${codigo}.rem`,
 };
+const geradoresFebraban = Object.fromEntries(Object.keys(febraban.PERFIS).map((b) => [b, {
+  versao: `FEBRABAN-${b}-${febraban.PERFIS[b].layoutArquivo}`,
+  validarItem: febraban.problemasItem(b),
+  gerar: (args) => febraban.gerarRemessa({ ...args, banco: b }),
+  problemasConta: (c) => febraban.problemasContaPagadora(c, b),
+  tiposPagamento: febraban.TIPOS_SERVICO,
+  modalidades: febraban.PERFIS[b].modalidades,
+  nomeArquivo: (c, codigo, seqDia) => febraban.nomeArquivoRemessa(b, c, codigo, seqDia),
+}]));
+/** Gerador por banco. */
+export const GERADORES = { '341': geradorItau, ...geradoresFebraban };
+export const LEIAUTES_REMESSA = Object.fromEntries(
+  Object.entries(GERADORES).flatMap(([b, g]) => g.modalidades.map((m) => [`${b}:${m}`, g]))
+);
 /** Leitores de arquivo retorno de pagamentos por banco. */
-const LEITORES_RETORNO = { '341': itau.lerRetorno };
-export const BANCOS_COM_REMESSA = { '341': 'Itaú (SISPAG CNAB 240)' };
+const LEITORES_RETORNO = {
+  '341': itau.lerRetorno,
+  ...Object.fromEntries(Object.keys(febraban.PERFIS).map((b) => [b, (buf) => febraban.lerRetorno(buf, b)])),
+};
+export const BANCOS_COM_REMESSA = {
+  '341': 'Itaú (SISPAG CNAB 240)',
+  ...Object.fromEntries(Object.entries(febraban.PERFIS).map(([b, p]) => [b, p.rotulo])),
+};
+/** Dados do leiaute para a tela (modalidades, convênio, tipos de serviço). */
+export function infoBancosRemessa() {
+  return Object.entries(GERADORES).map(([codigo, g]) => ({
+    codigo, rotulo: BANCOS_COM_REMESSA[codigo], modalidades: g.modalidades, tiposPagamento: g.tiposPagamento,
+    convenio: codigo === '341' ? null : febraban.PERFIS[codigo].convenio.dica,
+    usaAgenciaDv: codigo !== '341' && codigo !== '237', // Bradesco calcula o DV da agência; Itaú não usa
+  }));
+}
 
 // ── Conta pagadora (dados do convênio da ATESA em cada banco) ───────────────
 export async function obterContaPagadora(banco) {
   await garantirEstruturaPagamentos();
   const [[c]] = await pool.query(`SELECT * FROM financeiro_contas_pagadoras WHERE banco_codigo = ?`, [String(banco)]);
-  return { conta: c ?? null, problemas: itau.BANCO === String(banco) ? itau.problemasContaPagadora(c) : [], tiposPagamento: itau.TIPOS_PAGAMENTO };
+  const g = GERADORES[String(banco)];
+  return { conta: c ?? null, problemas: g ? g.problemasConta(c) : [], tiposPagamento: g?.tiposPagamento ?? {}, bancos: infoBancosRemessa() };
 }
 
 export async function salvarContaPagadora(banco, d = {}, usuario) {
@@ -41,28 +72,39 @@ export async function salvarContaPagadora(banco, d = {}, usuario) {
   const b = String(banco || '');
   if (!BANCOS_COM_REMESSA[b]) throw erro(400, 'Banco sem leiaute de remessa cadastrado.');
   const so = (v, max) => String(v ?? '').replace(/\D/g, '').slice(0, max);
+  const g = GERADORES[b];
+  const tarifa = d.tarifaTed === undefined || d.tarifaTed === '' ? 0 : Number(String(d.tarifaTed).replace(',', '.'));
+  const nsa = d.nsa === undefined || d.nsa === '' ? null : Number(so(d.nsa, 6));
   const c = {
     cnpj: so(d.cnpj, 14), razao_social: texto(d.razaoSocial, 100), agencia: so(d.agencia, 5), conta: so(d.conta, 12),
-    dac: String(d.dac ?? '').trim().toUpperCase().slice(0, 2), tipo_pagamento: String(d.tipoPagamento || '20'),
+    dac: String(d.dac ?? '').trim().toUpperCase().slice(0, 2), tipo_pagamento: String(d.tipoPagamento || (b === '341' ? '30' : '20')),
+    tipo_pagamento_outros: d.tipoPagamentoOutros ? String(d.tipoPagamentoOutros) : null,
+    convenio: texto(d.convenio, 20)?.replace(/\s+/g, '') || null, agencia_dv: String(d.agenciaDv ?? '').trim().toUpperCase().slice(0, 1) || null,
     endereco: texto(d.endereco, 100), numero: texto(d.numero, 10), complemento: texto(d.complemento, 50), cidade: texto(d.cidade, 60),
     cep: so(d.cep, 8) || null, uf: texto(d.uf, 2)?.toUpperCase() ?? null,
   };
-  const problemas = [...(cnpjValido(c.cnpj) ? [] : ['CNPJ inválido.']), ...itau.problemasContaPagadora(c).filter((x) => !x.startsWith('CNPJ'))];
+  const problemas = [...(cnpjValido(c.cnpj) ? [] : ['CNPJ inválido.']), ...g.problemasConta(c).filter((x) => !x.startsWith('CNPJ'))];
+  if (!(tarifa >= 0 && tarifa < 100)) problemas.push('Tarifa de TED inválida.');
+  if (nsa !== null && !(nsa >= 0 && nsa <= 999999)) problemas.push('Número sequencial do arquivo (NSA) inválido.');
   if (problemas.length) throw erro(400, 'Conta pagadora inválida.', { detalhes: problemas });
   return emTransacao(async (conn) => {
     const [[anterior]] = await conn.query(`SELECT * FROM financeiro_contas_pagadoras WHERE banco_codigo = ? FOR UPDATE`, [b]);
     await conn.query(
-      `INSERT INTO financeiro_contas_pagadoras (banco_codigo, cnpj, razao_social, agencia, conta, dac, tipo_pagamento, endereco, numero, complemento, cidade, cep, uf, atualizado_por_nome)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO financeiro_contas_pagadoras (banco_codigo, cnpj, razao_social, agencia, conta, dac, tipo_pagamento, tipo_pagamento_outros, convenio, agencia_dv,
+         tarifa_ted, nsa, endereco, numero, complemento, cidade, cep, uf, atualizado_por_nome)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE cnpj = VALUES(cnpj), razao_social = VALUES(razao_social), agencia = VALUES(agencia), conta = VALUES(conta), dac = VALUES(dac),
-         tipo_pagamento = VALUES(tipo_pagamento), endereco = VALUES(endereco), numero = VALUES(numero), complemento = VALUES(complemento), cidade = VALUES(cidade),
+         tipo_pagamento = VALUES(tipo_pagamento), tipo_pagamento_outros = VALUES(tipo_pagamento_outros), convenio = VALUES(convenio), agencia_dv = VALUES(agencia_dv),
+         tarifa_ted = VALUES(tarifa_ted), nsa = ${nsa === null ? 'nsa' : 'VALUES(nsa)'},
+         endereco = VALUES(endereco), numero = VALUES(numero), complemento = VALUES(complemento), cidade = VALUES(cidade),
          cep = VALUES(cep), uf = VALUES(uf), atualizado_por_nome = VALUES(atualizado_por_nome)`,
-      [b, c.cnpj, c.razao_social, c.agencia, c.conta, c.dac, c.tipo_pagamento, c.endereco, c.numero, c.complemento, c.cidade, c.cep, c.uf, usuario.nome ?? null]
+      [b, c.cnpj, c.razao_social, c.agencia, c.conta, c.dac, c.tipo_pagamento, c.tipo_pagamento_outros, c.convenio, c.agencia_dv,
+        tarifa, nsa ?? 0, c.endereco, c.numero, c.complemento, c.cidade, c.cep, c.uf, usuario.nome ?? null]
     );
     await auditarFin(conn, usuario, {
       entidade: 'conta_pagadora', entidadeId: Number(b), acao: anterior ? 'alteracao' : 'inclusao',
       anterior: anterior ? { agencia: anterior.agencia, conta: anterior.conta, dac: anterior.dac, cnpj: anterior.cnpj } : null,
-      novo: { agencia: c.agencia, conta: c.conta, dac: c.dac, cnpj: c.cnpj, tipo_pagamento: c.tipo_pagamento },
+      novo: { agencia: c.agencia, conta: c.conta, dac: c.dac, cnpj: c.cnpj, tipo_pagamento: c.tipo_pagamento, convenio: c.convenio, tarifa_ted: tarifa, nsa },
     });
     return { ok: true };
   });
@@ -74,18 +116,19 @@ const csvCampo = (v) => {
 };
 
 export function planilhaConferencia(lote, itens) {
-  const cab = ['lote', 'pagamento', 'favorecido', 'cpf', 'modalidade', 'banco', 'agencia', 'conta', 'digito', 'tipo_conta', 'chave_pix', 'tipo_pix', 'valor'];
+  const cab = ['lote', 'pagamento', 'favorecido', 'cpf', 'modalidade', 'banco', 'agencia', 'conta', 'digito', 'tipo_conta', 'chave_pix', 'tipo_pix', 'tarifa_ted', 'valor'];
   const linhas = itens.map((i) => {
     const f = i.favorecido;
     return [lote.codigo, i.pagamento_codigo, f.titular_nome, f.titular_documento, lote.modalidade, f.codigo_banco, f.agencia, f.conta, f.digito, f.tipo_conta,
-      lote.modalidade === 'pix' ? f.chave_pix : '', lote.modalidade === 'pix' ? f.tipo_pix : '', r2(i.valor).toFixed(2).replace('.', ',')];
+      lote.modalidade === 'pix' ? f.chave_pix : '', lote.modalidade === 'pix' ? f.tipo_pix : '', i.tarifa ? r2(i.tarifa).toFixed(2).replace('.', ',') : '',
+      r2(i.valor).toFixed(2).replace('.', ',')];
   });
   const total = r2(itens.reduce((s, i) => s + Number(i.valor), 0)).toFixed(2).replace('.', ',');
   const corpo = [
     '# PLANILHA DE CONFERÊNCIA — não é arquivo de remessa bancária (leiaute do banco não cadastrado)',
     cab.join(';'),
     ...linhas.map((l) => l.map(csvCampo).join(';')),
-    `TOTAL;;;;;;;;;;;;${total}`,
+    `TOTAL;;;;;;;;;;;;;${total}`,
   ].join('\r\n');
   return Buffer.from(`﻿${corpo}\r\n`, 'utf8');
 }
@@ -131,13 +174,17 @@ export async function criarLote({ modalidade, bancoCodigo, pagamentoIds, dataPag
   const geradorBanco = banco ? LEIAUTES_REMESSA[`${banco}:${modalidade}`] : null;
   let conta = null;
   let avisoConta = null;
+  const [[contaCadastrada]] = banco ? await pool.query(`SELECT * FROM financeiro_contas_pagadoras WHERE banco_codigo = ?`, [banco]) : [[null]];
   if (geradorBanco) {
-    const [[c]] = await pool.query(`SELECT * FROM financeiro_contas_pagadoras WHERE banco_codigo = ?`, [banco]);
-    const problemasConta = itau.problemasContaPagadora(c);
+    const problemasConta = geradorBanco.problemasConta(contaCadastrada);
     if (problemasConta.length) avisoConta = `Conta pagadora do banco ${banco} incompleta (${problemasConta.join(' ')}): foi gerada a planilha de conferência em vez da remessa.`;
-    else conta = c;
+    else conta = contaCadastrada;
+  } else if (banco && GERADORES[banco]) {
+    avisoConta = `${BANCOS_COM_REMESSA[banco]}: a modalidade escolhida não está no leiaute do banco (${GERADORES[banco].modalidades.join(', ')}). Foi gerada a planilha de conferência.`;
   }
   const gerador = conta ? geradorBanco : null;
+  // Tarifa de TED cobrada do cooperado (conta pagadora do banco): sai do valor creditado
+  const tarifaTed = modalidade === 'ted' ? r2(Number(contaCadastrada?.tarifa_ted || 0)) : 0;
   return emTransacao(async (conn) => {
     const [pags] = await conn.query(
       `SELECT p.*, c.nome AS cooperado_nome FROM cooperado_pagamentos p JOIN ra_candidatos c ON c.id = p.candidato_id WHERE p.id IN (?) FOR UPDATE`, [ids]
@@ -145,6 +192,13 @@ export async function criarLote({ modalidade, bancoCodigo, pagamentoIds, dataPag
     if (pags.length !== ids.length) throw erro(404, 'Pagamento não encontrado.');
     for (const p of pags) p.dados_bancarios = p.dados_bancarios ? JSON.parse(p.dados_bancarios) : null;
     const { itens, problemas } = validarParaLote(pags, { modalidade, bancoCodigo: banco, validarItem: gerador?.validarItem });
+    if (tarifaTed > 0) {
+      for (const i of itens) {
+        i.tarifa = tarifaTed;
+        i.valor = r2(i.valor - tarifaTed);
+        if (i.valor <= 0) problemas.push(`${i.pagamento_codigo}: valor líquido não cobre a tarifa de TED (R$ ${tarifaTed.toFixed(2)}).`);
+      }
+    }
     if (problemas.length) throw erro(400, 'Há pagamentos que não podem entrar no lote.', { detalhes: problemas });
 
     const leiaute = gerador ? `${banco}:${modalidade}:${gerador.versao}` : 'conferencia_csv';
@@ -159,8 +213,8 @@ export async function criarLote({ modalidade, bancoCodigo, pagamentoIds, dataPag
     try {
       for (const i of itens) {
         const [ri] = await conn.query(
-          `INSERT INTO pagamento_lote_itens (lote_id, pagamento_id, chave_ativa, valor, favorecido) VALUES (?, ?, ?, ?, ?)`,
-          [loteId, i.pagamento_id, i.pagamento_id, i.valor, JSON.stringify(i.favorecido)]
+          `INSERT INTO pagamento_lote_itens (lote_id, pagamento_id, chave_ativa, valor, tarifa, favorecido) VALUES (?, ?, ?, ?, ?, ?)`,
+          [loteId, i.pagamento_id, i.pagamento_id, i.valor, i.tarifa ?? 0, JSON.stringify(i.favorecido)]
         );
         i.item_id = ri.insertId;
       }
@@ -169,9 +223,20 @@ export async function criarLote({ modalidade, bancoCodigo, pagamentoIds, dataPag
       throw err;
     }
     let buffer;
+    let nsa = null;
+    let nome = `${codigo}-conferencia.csv`;
     if (gerador) {
+      // Número sequencial do arquivo (NSA): um a mais a cada remessa do banco. No Santander, NSA de 1 a 10
+      // é processado como teste quando o "Sequencial para Teste" estiver contratado.
+      await conn.query(`UPDATE financeiro_contas_pagadoras SET nsa = nsa + 1 WHERE banco_codigo = ?`, [banco]);
+      const [[{ nsa: proximo }]] = await conn.query(`SELECT nsa FROM financeiro_contas_pagadoras WHERE banco_codigo = ?`, [banco]);
+      nsa = Number(proximo);
+      const [[{ n }]] = await conn.query(
+        `SELECT COUNT(*) AS n FROM pagamento_lotes WHERE banco_codigo = ? AND id <> ? AND leiaute <> 'conferencia_csv' AND DATE(gerado_em) = DATE(NOW())`, [banco, loteId]
+      );
+      nome = gerador.nomeArquivo(conta, codigo, Number(n));
       try {
-        buffer = gerador.gerar({ lote, itens, conta, dataPagamento: dataPag });
+        buffer = gerador.gerar({ lote, itens, conta, dataPagamento: dataPag, nsa });
       } catch (err) {
         throw erro(400, `Não foi possível montar a remessa: ${err.message}`);
       }
@@ -179,18 +244,17 @@ export async function criarLote({ modalidade, bancoCodigo, pagamentoIds, dataPag
       buffer = planilhaConferencia(lote, itens);
     }
     const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
-    const nome = gerador ? `${codigo}.rem` : `${codigo}-conferencia.csv`;
     const docId = await salvarDocumento(conn, {
       entidade: 'lote', entidadeId: loteId, tipo: gerador ? 'remessa' : 'conferencia',
       arquivo: { nome, mime: gerador ? 'text/plain' : 'text/csv', buffer, sha256 },
     }, usuario);
-    await conn.query(`UPDATE pagamento_lotes SET codigo = ?, documento_id = ?, sha256 = ? WHERE id = ?`, [codigo, docId, sha256, loteId]);
+    await conn.query(`UPDATE pagamento_lotes SET codigo = ?, documento_id = ?, sha256 = ?, nsa = ?, arquivo_nome = ? WHERE id = ?`, [codigo, docId, sha256, nsa, nome, loteId]);
     await conn.query(`UPDATE cooperado_pagamentos SET situacao = 'em_lote' WHERE id IN (?)`, [itens.map((i) => i.pagamento_id)]);
     for (const i of itens) await auditarFin(conn, usuario, { entidade: 'pagamento', entidadeId: i.pagamento_id, acao: 'inclusao_lote', anterior: 'liberado', novo: { situacao: 'em_lote', lote: codigo } });
-    await auditarFin(conn, usuario, { entidade: 'lote', entidadeId: loteId, acao: 'geracao', novo: { codigo, modalidade, banco, leiaute, itens: itens.length, total, data_pagamento: dataPag, sha256 } });
+    await auditarFin(conn, usuario, { entidade: 'lote', entidadeId: loteId, acao: 'geracao', novo: { codigo, modalidade, banco, leiaute, itens: itens.length, total, data_pagamento: dataPag, sha256, nsa, arquivo: nome, tarifa_ted: tarifaTed || null } });
     const aviso = gerador ? null
       : avisoConta ?? 'Leiaute de remessa do banco não cadastrado: foi gerada a planilha de conferência (CSV) para pagamento manual. Nenhum pagamento foi concluído.';
-    return { ok: true, id: loteId, codigo, leiaute, aviso };
+    return { ok: true, id: loteId, codigo, leiaute, aviso, arquivo: nome, nsa, tarifaTed: tarifaTed || null };
   });
 }
 
@@ -268,7 +332,11 @@ async function registrarOcorrenciaItemConn(conn, itemId, dados, usuario) {
     const l = await carregarLote(conn, i.lote_id);
     if (l.situacao === 'cancelado') throw erro(409, 'Lote cancelado.');
     if (dados.situacao === 'confirmado') {
-      await confirmarPagamentoConn(conn, i.pagamento_id, { dataPagamento: dados.dataPagamento, motivo: dados.descricao, comprovante }, usuario);
+      const tarifa = Number(i.tarifa || 0);
+      const motivo = tarifa > 0
+        ? `${dados.descricao ?? ''} (tarifa de TED de R$ ${tarifa.toFixed(2)} descontada; creditado R$ ${Number(i.valor).toFixed(2)})`.trim()
+        : dados.descricao;
+      await confirmarPagamentoConn(conn, i.pagamento_id, { dataPagamento: dados.dataPagamento, motivo, comprovante }, usuario);
     } else {
       await rejeitarPagamentoConn(conn, i.pagamento_id, { codigo: dados.codigo, descricao: dados.descricao }, usuario);
     }
@@ -296,13 +364,16 @@ export async function importarRetornoPagamentos({ arquivo } = {}, usuario) {
   const doc = decodificarArquivo(arquivo, ['ret', 'txt']);
   const banco = doc.buffer.subarray(0, 3).toString('latin1');
   const ler = LEITORES_RETORNO[banco];
-  if (!ler) throw erro(400, `Leitura de retorno não disponível para o banco ${banco || '?'} (disponível: Itaú 341).`);
+  if (!ler) throw erro(400, `Leitura de retorno não disponível para o banco ${banco || '?'} (disponível: ${Object.keys(LEITORES_RETORNO).join(', ')}).`);
   const r = ler(doc.buffer);
   if (r.erros?.length && !r.pagamentos?.length) throw erro(400, 'Arquivo retorno inválido.', { detalhes: r.erros });
 
   const avisos = [...(r.erros ?? [])];
   const [[cp]] = await pool.query(`SELECT * FROM financeiro_contas_pagadoras WHERE banco_codigo = ?`, [banco]);
-  if (cp && (r.cabecalho.cnpj !== cp.cnpj.padStart(14, '0') || Number(r.cabecalho.conta) !== Number(cp.conta))) {
+  // Santander devolve a conta com o dígito junto (ex.: 000130017853): aceita os dois formatos
+  const contaRetorno = Number(r.cabecalho.conta);
+  const mesmaConta = cp && (contaRetorno === Number(cp.conta) || contaRetorno === Number(`${cp.conta}${String(cp.dac ?? '').replace(/\D/g, '')}`));
+  if (cp && (r.cabecalho.cnpj !== cp.cnpj.padStart(14, '0') || !mesmaConta)) {
     avisos.push(`O retorno é da conta ${Number(r.cabecalho.agencia)}/${Number(r.cabecalho.conta)}-${r.cabecalho.dac} (CNPJ ${r.cabecalho.cnpj}), diferente da conta pagadora cadastrada.`);
   }
   for (const l of r.lotes) {

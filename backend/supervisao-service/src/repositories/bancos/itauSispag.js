@@ -6,7 +6,17 @@
 
 export const BANCO = '341';
 export const VERSAO = 'SISPAG-080';
-export const TIPOS_PAGAMENTO = { '20': 'Fornecedores', '98': 'Diversos' };
+export const TIPOS_PAGAMENTO = { '20': 'Fornecedores', '30': 'Salários', '98': 'Diversos' };
+/**
+ * Tipo de pagamento do lote (nota 4). "30 Salários" só aceita crédito em conta no Itaú (TEF): TED e PIX usam o
+ * tipo de "outros" (padrão 20 Fornecedores), como nas remessas reais da cooperativa (dez/2026).
+ */
+export function tipoDoLote(conta, modalidade) {
+  const credito = conta.tipo_pagamento || '30';
+  if (modalidade === 'credito_conta') return credito;
+  const outros = conta.tipo_pagamento_outros || (credito === '30' ? '20' : credito);
+  return outros === '30' ? '20' : outros;
+}
 
 const so = (v) => String(v ?? '').replace(/\D/g, '');
 
@@ -46,6 +56,9 @@ export function problemasContaPagadora(c) {
   if (!/^\d{1,6}$/.test(so(c.conta))) p.push('Conta pagadora inválida (até 6 dígitos, sem o dígito).');
   if (!/^\d$/.test(String(c.dac ?? '').trim())) p.push('Dígito (DAC) da conta pagadora inválido.');
   if (!TIPOS_PAGAMENTO[c.tipo_pagamento]) p.push('Tipo de pagamento SISPAG inválido.');
+  if (c.tipo_pagamento_outros && (!TIPOS_PAGAMENTO[c.tipo_pagamento_outros] || c.tipo_pagamento_outros === '30')) {
+    p.push('Tipo de pagamento de TED/PIX inválido (Salários só vale para crédito em conta).');
+  }
   return p;
 }
 
@@ -137,9 +150,11 @@ export function gerarRemessa({ lote, itens, conta, dataPagamento, agora = new Da
   for (const [forma, grupo] of grupos) {
     nLote += 1;
     const cl = num(nLote, 4);
+    const tipo = tipoDoLote(conta, modalidade);
     linhas.push(linha([
-      BANCO, cl, '1', 'C', num(conta.tipo_pagamento, 2), forma, '040', ' ', '2', cnpj, brancos(4), brancos(16), ag, ' ', cc, ' ', dac, nome,
-      brancos(30), brancos(10), alfa(conta.endereco, 30), num(so(conta.numero).slice(0, 5) || '0', 5), alfa(conta.complemento, 15),
+      BANCO, cl, '1', 'C', num(tipo, 2), forma, '040', ' ', '2', cnpj, brancos(4), brancos(16), ag, ' ', cc, ' ', dac, nome,
+      // Finalidade do lote (nota 6): "01 Folha Mensal" no tipo Salários, como na remessa real da cooperativa
+      tipo === '30' ? alfa('01', 30) : brancos(30), brancos(10), alfa(conta.endereco, 30), num(so(conta.numero).slice(0, 5) || '0', 5), alfa(conta.complemento, 15),
       alfa(conta.cidade, 20), num(so(conta.cep) || '0', 8), alfa(conta.uf, 2), brancos(8), brancos(10),
     ]));
     let reg = 0;
