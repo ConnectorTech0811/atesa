@@ -423,7 +423,7 @@ export function listarLogsAuditoriaMonitoramento(filtros: FiltrosLogs = {}): Pro
 export interface StatusAjusteDia { valor: string; rotulo: string }
 export interface CooperadoAjuste { id: number; nome: string; matricula: string | null; clientes: string | null; dias_ajustados: number }
 export interface AjusteDia { data: string; status: string; observacao: string | null; usuario_nome: string | null; usuario_perfil: string | null; atualizado_em: string }
-export interface EscalaDiaAjuste { data: string; hora_inicio: string; hora_fim: string; status: string }
+export interface EscalaDiaAjuste { data: string; hora_inicio: string; hora_fim: string; status: string; alocacao_id?: number | null; empresa_id?: number | null; nome_empresa?: string | null }
 
 export function listarStatusAjuste(): Promise<StatusAjusteDia[]> {
   return apiGet<StatusAjusteDia[]>('/supervisao/ajuste/status');

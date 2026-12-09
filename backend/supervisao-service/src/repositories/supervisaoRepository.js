@@ -1,7 +1,7 @@
 import { pool } from '../config/database.js';
 import { minutosTrabalhadosSimples } from './apuracaoJornadas.js';
 import { exigirCompetenciaAberta } from './periodoFechado.js';
-import { exigirEdicaoLiberada, clientesDoCooperado } from './fechamentoRepository.js';
+import { exigirEdicaoLiberada, clientesDoCooperado, clientesDaEscalaNoDia } from './fechamentoRepository.js';
 import { dataLocalISO } from '../../../shared/src/datas.js';
 import { SQL_SEM_ALOCACAO_NO_ESCOPO, exigirClienteNoEscopo } from './escopoSupervisao.js';
 import bcrypt from 'bcryptjs';
@@ -957,7 +957,10 @@ export async function criarApontamentoManual(dados, usuarioLogado, ip = null) {
 
     await exigirCompetenciaAberta([dataReferencia, timestamp], 'lançar este apontamento');
     await exigirEdicaoLiberada({
-      empresaIds: await clientesDoCooperado(candidatoId, alocacaoId),
+      empresaIds: [
+        ...await clientesDoCooperado(candidatoId, alocacaoId),
+        ...(alocacaoId ? [] : await clientesDaEscalaNoDia(candidatoId, dataReferencia)),
+      ],
       datas: [dataReferencia],
       usuario: usuarioLogado,
     });

@@ -167,12 +167,12 @@ export const MonitoramentoAjuste: React.FC = () => {
     });
   }, [apontamentos, ajustes, escalas, dias, hoje]);
 
-  const resumo = useMemo(() => ({
+  const resumo = useMemo(() => !focoId ? { registros: 0, normais: 0, ajustados: 0, semRegistro: 0 } : ({
     registros: linhas.filter((l) => l.jornada).length,
     normais: linhas.filter((l) => l.situacao === 'normal' || l.situacao === 'editado').length,
     ajustados: linhas.filter((l) => l.situacao === 'ajustado').length,
     semRegistro: linhas.filter((l) => l.situacao === 'sem_registro' || l.situacao === 'incompleta').length,
-  }), [linhas]);
+  }), [linhas, focoId]);
 
   const linhasVisiveis = linhas.filter((l) => {
     if (filtroDia === 'com_registro') return !!l.jornada;
@@ -183,6 +183,25 @@ export const MonitoramentoAjuste: React.FC = () => {
 
   const foco = cooperados.find((c) => c.id === focoId) ?? null;
   const alvos = marcados.size ? [...marcados] : focoId ? [focoId] : [];
+  /**
+   * Dia sem nenhuma batida (2026-12-08): jornada vazia para o modal lançar os horários.
+   * A alocação vem do plantão do dia na escala ou, sem plantão, do primeiro plantão do mês.
+   */
+  const jornadaVazia = (l: LinhaDia): LinhaJornada | null => {
+    if (!foco) return null;
+    const esc = l.escalas.find((e) => e.alocacao_id) ?? escalas.find((e) => e.alocacao_id) ?? l.escalas[0] ?? null;
+    const referencia = {
+      id: 0, candidato_id: foco.id, candidato_nome: foco.nome, candidato_matricula: foco.matricula ?? undefined,
+      alocacao_id: esc?.alocacao_id ?? null, vaga_id: null,
+      empresa_nome: esc?.nome_empresa ?? (foco.clientes && !foco.clientes.includes(',') ? foco.clientes : null),
+      data_referencia: l.data, tipo_evento: '', timestamp_dispositivo: `${l.data} 00:00:00`, timestamp_servidor: '',
+      status: 'normal', ajustado: 0,
+    } as ApontamentoDetalhado;
+    return {
+      chave: `vazia-${foco.id}-${l.data}`, candidatoId: foco.id, data: l.data, referencia,
+      deslocamento: null, entrada: null, refeicoes: [], pausas: [], saida: null, batidas: [],
+    };
+  };
   const rotuloStatus = (v: string) => statusOpcoes.find((s) => s.valor === v)?.rotulo ?? v;
 
   const alternarMarcado = (id: number) => setMarcados((prev) => {
@@ -267,7 +286,7 @@ export const MonitoramentoAjuste: React.FC = () => {
           {carregandoCoops && cooperados.length === 0 ? (
             <div className="aj-vazio">Carregando...</div>
           ) : cooperados.length === 0 ? (
-            <div className="aj-vazio">Nenhum cooperado alocado em cliente da sua carteira neste mês.</div>
+            <div className="aj-vazio">Nenhum cooperado alocado ou na escala de cliente da sua carteira neste mês.</div>
           ) : cooperados.map((c) => (
             <div key={c.id} className={`aj-coop ${c.id === focoId ? 'aj-coop-foco' : ''}`} onClick={() => setFocoId(c.id)}>
               <input
@@ -394,11 +413,14 @@ export const MonitoramentoAjuste: React.FC = () => {
                     </td>
                     {podeEditar && (
                       <td>
-                        {j && (
-                          <button type="button" className="aj-icone" title="Editar os horários desta jornada" onClick={() => setEdicao(j)}>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" /></svg>
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className="aj-icone"
+                          title={j ? 'Editar os horários desta jornada' : 'Lançar os horários deste dia (sem registro do cooperado)'}
+                          onClick={() => setEdicao(j ?? jornadaVazia(l))}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" /></svg>
+                        </button>
                       </td>
                     )}
                   </tr>
@@ -409,7 +431,7 @@ export const MonitoramentoAjuste: React.FC = () => {
         </div>
         <div className="aj-rodape">
           Marque os dias (e, à esquerda, os cooperados) para lançar o mesmo status de uma vez. Sem cooperado marcado, o ajuste vale para o cooperado aberto.
-          O lápis edita os horários da jornada, como na aba Apontamentos.
+          O lápis edita os horários da jornada, como na aba Apontamentos — e, em dia sem registro, lança os horários.
         </div>
       </section>
 

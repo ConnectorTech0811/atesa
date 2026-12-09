@@ -72,8 +72,33 @@ function intervaloCompetencia(competencia) {
 }
 
 /**
- * Cooperados da lista lateral: alocação no cliente (que vigora no mês) dentro do escopo do usuário.
- * escopo: Set de empresa_id (escopoSupervisao.js); null = todos.
+ * Vínculos cooperado × cliente no mês: alocação que vigora no período ou plantão na escala
+ * (2026-12-08: quem está na escala aparece mesmo sem alocação vigente ou sem nenhum registro).
+ * Sem a tabela de escalas (base antiga), só as alocações.
+ */
+const SQL_VINCULOS_ALOCACAO = `
+  SELECT a.candidato_id, a.empresa_id FROM ra_alocacoes a
+   WHERE a.data_inicio <= ? AND (a.data_fim IS NULL OR a.data_fim >= ?) AND a.status <> 'cancelada'`;
+const SQL_VINCULOS_ESCALA = `
+  SELECT s.candidato_id, COALESCE(s.empresa_id, a2.empresa_id) AS empresa_id
+    FROM supervisao_escalas s LEFT JOIN ra_alocacoes a2 ON a2.id = s.alocacao_id
+   WHERE s.data BETWEEN ? AND ? AND s.status <> 'cancelada'`;
+const semTabela = (e) => e?.code === 'ER_NO_SUCH_TABLE';
+
+/** Consulta sobre os vínculos do período: {{VINCULOS}} no SQL vira a subconsulta; parâmetros na ordem antes → vínculos → depois. */
+async function consultarComVinculos(sql, antes, inicio, fim, depois) {
+  try {
+    return await pool.query(sql.replace('{{VINCULOS}}', `${SQL_VINCULOS_ALOCACAO} UNION ${SQL_VINCULOS_ESCALA}`),
+      [...antes, fim, inicio, inicio, fim, ...depois]);
+  } catch (e) {
+    if (!semTabela(e)) throw e;
+    return pool.query(sql.replace('{{VINCULOS}}', SQL_VINCULOS_ALOCACAO), [...antes, fim, inicio, ...depois]);
+  }
+}
+
+/**
+ * Cooperados da lista lateral: alocação no cliente (que vigora no mês) ou plantão na escala do mês,
+ * dentro do escopo do usuário. escopo: Set de empresa_id (escopoSupervisao.js); null = todos.
  */
 export async function listarCooperadosAjuste({ competencia, empresaId, busca } = {}, escopo = null) {
   await inicializar();
@@ -83,21 +108,20 @@ export async function listarCooperadosAjuste({ competencia, empresaId, busca } =
     SELECT c.id, c.nome, c.matricula,
            GROUP_CONCAT(DISTINCT e.nome_empresa ORDER BY e.nome_empresa SEPARATOR ', ') AS clientes,
            (SELECT COUNT(*) FROM supervisao_ajustes_dia d WHERE d.candidato_id = c.id AND d.data BETWEEN ? AND ?) AS dias_ajustados
-      FROM ra_alocacoes a
-      JOIN ra_candidatos c ON c.id = a.candidato_id
-      JOIN empresas e ON e.id = a.empresa_id
-     WHERE a.data_inicio <= ? AND (a.data_fim IS NULL OR a.data_fim >= ?)
-       AND a.status <> 'cancelada'`;
-  const params = [inicio, fim, fim, inicio];
-  if (escopo) { sql += ' AND a.empresa_id IN (?)'; params.push([...escopo]); }
-  if (empresaId) { sql += ' AND a.empresa_id = ?'; params.push(Number(empresaId)); }
+      FROM ({{VINCULOS}}) v
+      JOIN ra_candidatos c ON c.id = v.candidato_id
+      JOIN empresas e ON e.id = v.empresa_id
+     WHERE 1 = 1`;
+  const depois = [];
+  if (escopo) { sql += ' AND v.empresa_id IN (?)'; depois.push([...escopo]); }
+  if (empresaId) { sql += ' AND v.empresa_id = ?'; depois.push(Number(empresaId)); }
   if (busca && String(busca).trim()) {
     const t = `%${String(busca).trim()}%`;
     sql += ' AND (c.nome LIKE ? OR c.matricula LIKE ?)';
-    params.push(t, t);
+    depois.push(t, t);
   }
   sql += ' GROUP BY c.id, c.nome, c.matricula ORDER BY c.nome ASC LIMIT 500';
-  const [rows] = await pool.query(sql, params);
+  const [rows] = await consultarComVinculos(sql, [inicio, fim], inicio, fim, depois);
   return rows.map((r) => ({ ...r, dias_ajustados: Number(r.dias_ajustados) || 0 }));
 }
 
@@ -116,21 +140,24 @@ export async function obterDiasAjuste({ candidatoId, competencia } = {}) {
   let escalas = [];
   try {
     [escalas] = await pool.query(
-      `SELECT DATE_FORMAT(data, '%Y-%m-%d') AS data, TIME_FORMAT(hora_inicio, '%H:%i') AS hora_inicio,
-              TIME_FORMAT(hora_fim, '%H:%i') AS hora_fim, status
-         FROM supervisao_escalas WHERE candidato_id = ? AND data BETWEEN ? AND ? AND status <> 'cancelada' ORDER BY data, hora_inicio`,
+      `SELECT DATE_FORMAT(s.data, '%Y-%m-%d') AS data, TIME_FORMAT(s.hora_inicio, '%H:%i') AS hora_inicio,
+              TIME_FORMAT(s.hora_fim, '%H:%i') AS hora_fim, s.status, s.alocacao_id,
+              COALESCE(s.empresa_id, a.empresa_id) AS empresa_id, e.nome_empresa
+         FROM supervisao_escalas s
+         LEFT JOIN ra_alocacoes a ON a.id = s.alocacao_id
+         LEFT JOIN empresas e ON e.id = COALESCE(s.empresa_id, a.empresa_id)
+        WHERE s.candidato_id = ? AND s.data BETWEEN ? AND ? AND s.status <> 'cancelada' ORDER BY s.data, s.hora_inicio`,
       [id, inicio, fim]
     );
   } catch { /* tabela de escalas ainda não criada */ }
   return { ajustes, escalas };
 }
 
-/** Clientes com alocação do cooperado (para o escopo e as travas de fechamento). */
+/** Clientes do cooperado no período, por alocação ou escala (para o escopo e as travas de fechamento). */
 async function clientesDoCooperadoNoPeriodo(candidatoId, inicio, fim) {
-  const [rows] = await pool.query(
-    `SELECT DISTINCT empresa_id FROM ra_alocacoes
-      WHERE candidato_id = ? AND status <> 'cancelada' AND data_inicio <= ? AND (data_fim IS NULL OR data_fim >= ?)`,
-    [Number(candidatoId), fim, inicio]
+  const [rows] = await consultarComVinculos(
+    `SELECT DISTINCT v.empresa_id FROM ({{VINCULOS}}) v WHERE v.candidato_id = ? AND v.empresa_id IS NOT NULL`,
+    [], inicio, fim, [Number(candidatoId)]
   );
   return rows.map((r) => Number(r.empresa_id));
 }

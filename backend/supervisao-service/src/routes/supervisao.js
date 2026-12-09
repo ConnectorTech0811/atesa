@@ -11,6 +11,7 @@ import {
   solicitarReabertura,
   decidirReabertura,
   clientesDoCooperado,
+  clientesDaEscalaNoDia,
 } from '../repositories/fechamentoRepository.js';
 import {
   obterResumoDashboard,
@@ -316,7 +317,11 @@ router.post(['/apontamentos', '/supervisao/apontamentos', '/monitoramento/aponta
     const { candidatoId, alocacaoId, vagaId, tipoEvento, timestampDispositivo, motivo, observacao, status } = req.body ?? {};
     const escopo = await escopoDe(req);
     if (escopo) {
-      const empresas = await clientesDoCooperado(candidatoId, alocacaoId || null);
+      // Sem alocação ativa, vale o cliente do plantão na escala (dia sem registro lançado pela aba Ajuste)
+      const empresas = [
+        ...await clientesDoCooperado(candidatoId, alocacaoId || null),
+        ...(alocacaoId ? [] : await clientesDaEscalaNoDia(candidatoId, timestampDispositivo)),
+      ];
       if (!empresas.some((e) => escopo.has(Number(e)))) exigirClienteNoEscopo(escopo, null);
     }
     const resultado = await criarApontamentoManual(

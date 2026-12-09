@@ -173,6 +173,24 @@ export async function clientesDoCooperado(candidatoId, alocacaoId = null) {
   return rows.map((r) => r.empresa_id);
 }
 
+/** Clientes dos plantões do cooperado na escala, do dia anterior ao seguinte (lançamento em dia sem registro, 2026-12-08). */
+export async function clientesDaEscalaNoDia(candidatoId, data) {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(String(data || ''))) return [];
+  try {
+    const [rows] = await pool.query(
+      `SELECT DISTINCT COALESCE(s.empresa_id, a.empresa_id) AS empresa_id
+         FROM supervisao_escalas s LEFT JOIN ra_alocacoes a ON a.id = s.alocacao_id
+        WHERE s.candidato_id = ? AND s.status <> 'cancelada'
+          AND s.data BETWEEN DATE_SUB(?, INTERVAL 1 DAY) AND DATE_ADD(?, INTERVAL 1 DAY)`,
+      [Number(candidatoId), String(data).slice(0, 10), String(data).slice(0, 10)]
+    );
+    return rows.map((r) => r.empresa_id).filter(Boolean);
+  } catch (e) {
+    if (e?.code === 'ER_NO_SUCH_TABLE') return [];
+    throw e;
+  }
+}
+
 // ── Consulta ────────────────────────────────────────────────────────────────
 export async function listarFechamentos({ competencia } = {}, usuario, permitidos = null) {
   await inicializar();
