@@ -185,6 +185,21 @@ export function exigirDataEditavelEscalista(usuario, datas, acao = 'alterar') {
   }
 }
 
+/**
+ * Escalista em plantão de data passada (2026-12-09): pode corrigir os horários de entrada e saída
+ * (e a situação/observação), mas não troca o cooperado, o cliente nem a data do plantão.
+ */
+export function exigirAlteracaoPassadaEscalista(usuario, { dataAnterior, dataNova, mudouPessoa }) {
+  if (usuario?.tipoUsuario !== 'escalista') return;
+  const hoje = dataLocalISO();
+  const anterior = String(dataAnterior || '').slice(0, 10);
+  const nova = String(dataNova || '').slice(0, 10);
+  if (anterior >= hoje && nova >= hoje) return;
+  if (mudouPessoa || anterior !== nova) {
+    throw Object.assign(new Error('Em plantão de data passada, o perfil Escalista só altera os horários de entrada e saída. Não é possível trocar o cooperado, o cliente nem a data.'), { status: 403 });
+  }
+}
+
 async function empresaDaEscala(id) {
   const [[e]] = await pool.query(
     `SELECT s.data, s.vaga_id, s.hora_inicio, s.hora_fim, s.candidato_id, s.alocacao_id, COALESCE(s.empresa_id, p.empresa_id, a.empresa_id) AS empresa_id
@@ -648,7 +663,7 @@ export async function atualizarEscala(id, dados, usuario, permitidos = null) {
   if (!e.alocacao_id && !mudouPessoa) e.alocacao_id = anterior.alocacao_id ?? null;
   exigirClientePermitido(permitidos, e.empresa_id);
   await exigirCooperadoPermitido(permitidos, e.candidato_id);
-  exigirDataEditavelEscalista(usuario, [iso(anterior.data), e.data], 'alterar');
+  exigirAlteracaoPassadaEscalista(usuario, { dataAnterior: iso(anterior.data), dataNova: e.data, mudouPessoa });
   await exigirCompetenciaAberta([anterior.data, e.data], 'alterar este plantão');
   await exigirEdicaoLiberada({ empresaIds: [anterior.empresa_id, e.empresa_id], datas: [anterior.data, e.data], usuario });
   await validarConflitos(e.candidato_id, [e], Number(id));

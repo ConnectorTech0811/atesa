@@ -73,6 +73,8 @@ export interface ApontamentoDetalhado {
   vaga_id?: number | null;
   vaga_cargo?: string | null;
   empresa_nome?: string | null;
+  /** Marcação sem alocação: cliente do plantão do dia na escala. */
+  empresa_escala?: string | null;
   unidade_nome?: string | null;
   data_referencia: string;
   tipo_evento: string;

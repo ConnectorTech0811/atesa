@@ -626,6 +626,14 @@ export async function listarTodosApontamentos({ busca, candidatoId, empresaId, v
       c.cpf AS candidato_cpf,
       c.matricula AS candidato_matricula,
       COALESCE(emp.nome_empresa, 'Não alocado') AS empresa_nome,
+      -- Marcação sem alocação: cliente do plantão do dia na escala, para orientar a correção (2026-12-09)
+      CASE WHEN ap.alocacao_id IS NULL THEN (
+        SELECT es.nome_empresa FROM supervisao_escalas s
+          LEFT JOIN ra_alocacoes sa ON sa.id = s.alocacao_id
+          JOIN empresas es ON es.id = COALESCE(s.empresa_id, sa.empresa_id)
+         WHERE s.candidato_id = ap.candidato_id AND s.data = ap.data_referencia AND s.status <> 'cancelada'
+         ORDER BY s.hora_inicio LIMIT 1
+      ) END AS empresa_escala,
       pv.cargo AS vaga_cargo,
       pu.nome_unidade
     FROM ra_apontamentos ap

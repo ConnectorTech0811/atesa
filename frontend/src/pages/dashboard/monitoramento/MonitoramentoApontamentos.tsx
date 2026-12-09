@@ -27,6 +27,9 @@ interface Props {
   filtroInicial?: FiltroApontamentos;
 }
 
+const LIMITE_SERVIDOR = 2000;
+const MAX_PAGINAS_SERVIDOR = 15;
+
 /** Faixa de horário do plantão aplicada à entrada (ou ao primeiro evento); início > fim vira a noite. */
 function dentroDaFaixa(l: LinhaJornada, horaInicio: string, horaFim: string): boolean {
   if (!horaInicio && !horaFim) return true;
@@ -59,6 +62,9 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
   const [apontamentos, setApontamentos] = useState<ApontamentoDetalhado[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
+  const [truncado, setTruncado] = useState(false);
+  const [pagina, setPagina] = useState(1);
+  const [porPagina, setPorPagina] = useState(50);
 
   // Edição abre a jornada inteira, com o apontamento clicado em destaque
   const [edicao, setEdicao] = useState<{ jornada: LinhaJornada; focoId: number | null } | null>(null);
@@ -76,13 +82,22 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
     try {
       // Um dia a mais em cada ponta para completar plantões que viram a noite;
       // status, ajustes e horário são filtrados por jornada (abaixo), não por batida.
-      const data = await listarTodosApontamentos({
-        busca: busca.trim() || undefined,
-        dataInicio: dataInicio ? addDias(dataInicio, -1) : undefined,
-        dataFim: dataFim ? addDias(dataFim, 1) : undefined,
-        empresaId: empresaId || undefined,
-        limite: 2000,
-      });
+      // Busca todas as páginas do servidor (antes vinham só as 2.000 batidas mais recentes e o
+      // restante do período sumia sem aviso). A paginação da tabela é feita por jornada, abaixo.
+      const data: ApontamentoDetalhado[] = [];
+      for (let pagina = 1; pagina <= MAX_PAGINAS_SERVIDOR; pagina++) {
+        const lote = await listarTodosApontamentos({
+          busca: busca.trim() || undefined,
+          dataInicio: dataInicio ? addDias(dataInicio, -1) : undefined,
+          dataFim: dataFim ? addDias(dataFim, 1) : undefined,
+          empresaId: empresaId || undefined,
+          limite: LIMITE_SERVIDOR,
+          pagina,
+        });
+        data.push(...lote);
+        if (lote.length < LIMITE_SERVIDOR) break;
+      }
+      setTruncado(data.length >= LIMITE_SERVIDOR * MAX_PAGINAS_SERVIDOR);
       setApontamentos(data);
     } catch (err: any) {
       console.error(err);
@@ -130,6 +145,12 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
     if (statusFiltro === 'normal' && (ajustada || divergente)) return false;
     return true;
   }), [apontamentosFiltrados, dataInicio, dataFim, horaInicio, horaFim, apenasAjustados, statusFiltro]);
+
+  // Paginação por jornada (2026-12-09): volta à 1ª página quando os filtros mudam
+  useEffect(() => { setPagina(1); }, [busca, dataInicio, dataFim, empresaId, horaInicio, horaFim, apenasAjustados, statusFiltro, porPagina]);
+  const totalPaginas = Math.max(1, Math.ceil(jornadas.length / porPagina));
+  const paginaAtual = Math.min(pagina, totalPaginas);
+  const jornadasPagina = jornadas.slice((paginaAtual - 1) * porPagina, paginaAtual * porPagina);
 
   /** Horário de uma batida: clique edita; o balão abre a observação. Outro dia aparece com a data. */
   const Batida: React.FC<{ ap: ApontamentoDetalhado | null; linha: LinhaJornada }> = ({ ap, linha }) => {
@@ -335,7 +356,7 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
                   </td>
                 </tr>
               ) : (
-                jornadas.map((l) => {
+                jornadasPagina.map((l) => {
                   const ap = l.referencia;
                   const ajustada = l.batidas.some(ehAjustado);
                   const divergente = l.batidas.some((b) => b.status === 'divergente');
@@ -368,6 +389,11 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
                       </td>
                       <td>
                         <div style={{ fontWeight: 500 }}>{ap.empresa_nome || '—'}</div>
+                        {!ap.alocacao_id && ap.empresa_escala && (
+                          <div style={{ fontSize: 12, color: '#b45309' }} title="Cliente do plantão do dia na escala; a marcação ainda não está vinculada a uma alocação">
+                            Escala: {ap.empresa_escala}
+                          </div>
+                        )}
                         {podeEditar && l.batidas.some((b) => !b.alocacao_id) && (
                           <button
                             type="button"
@@ -478,6 +504,28 @@ export const MonitoramentoApontamentos: React.FC<Props> = ({ onVisualizarCoopera
             </tbody>
           </table>
         </div>
+        {!carregando && jornadas.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '12px 24px', borderTop: '1px solid #f1f5f9', fontSize: 13, color: '#475569' }}>
+            <span>
+              {(paginaAtual - 1) * porPagina + 1}–{Math.min(paginaAtual * porPagina, jornadas.length)} de {jornadas.length} jornada(s)
+              {truncado && <strong style={{ color: '#b45309', marginLeft: 8 }}>Período muito grande: reduza as datas para ver tudo.</strong>}
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <select value={porPagina} onChange={(e) => setPorPagina(Number(e.target.value))} aria-label="Jornadas por página"
+                style={{ padding: '5px 8px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: 13 }}>
+                {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n} por página</option>)}
+              </select>
+              {([['«', 1], ['‹', paginaAtual - 1], ['›', paginaAtual + 1], ['»', totalPaginas]] as [string, number][]).map(([r, p], i) => (
+                <button key={i} type="button" onClick={() => setPagina(p)} disabled={p < 1 || p > totalPaginas || p === paginaAtual}
+                  aria-label={['Primeira página', 'Página anterior', 'Próxima página', 'Última página'][i]}
+                  style={{ minWidth: 32, padding: '5px 8px', border: '1px solid #cbd5e1', borderRadius: 6, background: '#fff', cursor: 'pointer', fontSize: 13 }}>
+                  {r}
+                </button>
+              ))}
+              <span style={{ marginLeft: 4 }}>Página {paginaAtual} de {totalPaginas}</span>
+            </span>
+          </div>
+        )}
         <p style={{ padding: '10px 24px', margin: 0, fontSize: 12, color: '#64748b' }}>
           Uma linha por jornada. Editar abre todos os apontamentos da jornada (aceite, início, refeição, pausa e fim) já com os horários marcados; Obs escolhe o apontamento. Também dá para clicar direto no horário (editar) e no balão (observação); passe o mouse para ver quem ajustou e o motivo.
           Horário em outro dia (plantão que vira a noite) aparece com a data ao lado.

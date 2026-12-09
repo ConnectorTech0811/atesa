@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { temPermissao, MODULOS_PADRAO } from '../../shared/src/permissoes.js';
-import { exigirDataEditavelEscalista, escolherAlocacao } from '../src/repositories/escalaFaturamentoRepository.js';
+import { exigirDataEditavelEscalista, exigirAlteracaoPassadaEscalista, escolherAlocacao } from '../src/repositories/escalaFaturamentoRepository.js';
 import { exigirClienteNoEscopo, PERFIS_APONTAMENTOS } from '../src/repositories/escopoSupervisao.js';
 import { dataLocalISO } from '../../shared/src/datas.js';
 
@@ -20,6 +20,17 @@ test('Escalista não altera plantão de data passada; hoje e futuro liberados', 
   assert.throws(() => exigirDataEditavelEscalista(esc, [somar(hoje, -1)]), (e) => e.status === 403);
   assert.doesNotThrow(() => exigirDataEditavelEscalista(esc, [hoje, somar(hoje, 5)]));
   assert.doesNotThrow(() => exigirDataEditavelEscalista({ tipoUsuario: 'supervisao' }, [somar(hoje, -30)]));
+});
+
+test('Escalista corrige horário de plantão passado, sem trocar cooperado, cliente ou data (2026-12-09)', () => {
+  const hoje = dataLocalISO();
+  const esc = { tipoUsuario: 'escalista' };
+  const ontem = somar(hoje, -1);
+  assert.doesNotThrow(() => exigirAlteracaoPassadaEscalista(esc, { dataAnterior: ontem, dataNova: ontem, mudouPessoa: false }));
+  assert.throws(() => exigirAlteracaoPassadaEscalista(esc, { dataAnterior: ontem, dataNova: ontem, mudouPessoa: true }), (e) => e.status === 403);
+  assert.throws(() => exigirAlteracaoPassadaEscalista(esc, { dataAnterior: ontem, dataNova: hoje, mudouPessoa: false }), (e) => e.status === 403);
+  assert.doesNotThrow(() => exigirAlteracaoPassadaEscalista(esc, { dataAnterior: hoje, dataNova: somar(hoje, 2), mudouPessoa: true }));
+  assert.doesNotThrow(() => exigirAlteracaoPassadaEscalista({ tipoUsuario: 'supervisao' }, { dataAnterior: somar(hoje, -30), dataNova: hoje, mudouPessoa: true }));
 });
 
 test('escopo da carteira: null libera; fora do Set recusa', () => {

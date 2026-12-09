@@ -737,7 +737,8 @@ export const LancamentoEscala: React.FC<{
     <div className="esc-lanc" ref={inicioFormularioRef}>
       {editando && (
         <div className="esc-edicao-aviso" role="status">
-          <span><Ico d={IcoLapis} size={16} /> <strong>Editando o lançamento</strong> de {editando.cooperado_nome} em {formatarDataBR(editando.data)} ({editando.hora_inicio.slice(0, 5)}–{editando.hora_fim.slice(0, 5)}). Altere os campos abaixo e clique em "Salvar Alteração".</span>
+          <span><Ico d={IcoLapis} size={16} /> <strong>Editando o lançamento</strong> de {editando.cooperado_nome} em {formatarDataBR(editando.data)} ({editando.hora_inicio.slice(0, 5)}–{editando.hora_fim.slice(0, 5)}). Altere os campos abaixo e clique em "Salvar Alteração".
+            {bloqueadoParaEscalista(editando) && <> Plantão de data passada: corrija só os horários de entrada e saída.</>}</span>
           <button type="button" className="esc-edicao-cancelar" onClick={limparFormulario}>Cancelar edição</button>
         </div>
       )}
@@ -1063,9 +1064,9 @@ export const LancamentoEscala: React.FC<{
                     ) : j ? <div className="esc-sub">Registro App</div> : <span style={{ color: '#cbd5e1' }}>—</span>}
                   </td>
                   <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
-                    {!bloqueadoParaEscalista(e) && (
-                      <button type="button" className="esc-icone esc-icone-editar" title="Editar" onClick={() => editar(e)}><Ico d={IcoLapis} size={16} /></button>
-                    )}
+                    <button type="button" className="esc-icone esc-icone-editar"
+                      title={bloqueadoParaEscalista(e) ? 'Corrigir os horários de entrada e saída deste plantão' : 'Editar'}
+                      onClick={() => editar(e)}><Ico d={IcoLapis} size={16} /></button>
                     {j && podeEditarApontamento && (
                       <button type="button" className="esc-icone esc-icone-editar" title="Editar os horários dos apontamentos desta jornada"
                         onClick={() => setEdicaoJornada({ jornada: j, focoId: null })}><Ico d={IcoRelogio} size={16} /></button>
@@ -1077,7 +1078,7 @@ export const LancamentoEscala: React.FC<{
                     {!bloqueadoParaEscalista(e) ? (
                       <button type="button" className="esc-icone esc-icone-excluir" title="Excluir" onClick={() => excluir(e)}><Ico d={IcoLixeira} size={16} /></button>
                     ) : (
-                      <span className="esc-sub" title="A Escalista não altera plantões de datas passadas; um plantão esquecido pode ser lançado como novo.">Retroativo</span>
+                      <span className="esc-sub" title="Em plantão de data passada a Escalista só corrige os horários (lápis); não exclui nem troca o cooperado. Um plantão esquecido pode ser lançado como novo.">Retroativo</span>
                     )}
                   </td>
                 </tr>
