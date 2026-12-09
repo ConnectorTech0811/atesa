@@ -182,7 +182,11 @@ export const MonitoramentoAjuste: React.FC = () => {
   });
 
   const foco = cooperados.find((c) => c.id === focoId) ?? null;
-  const alvos = marcados.size ? [...marcados] : focoId ? [focoId] : [];
+  // O ajuste vale sempre para o cooperado aberto na tela, mais os marcados à esquerda (2026-12-09).
+  // Antes, havendo marcado, valia só para os marcados: a Supervisão via um cooperado e gravava em outro.
+  const alvos = [...new Set([...(focoId ? [focoId] : []), ...marcados])];
+  const nomeDe = (id: number) => cooperados.find((c) => c.id === id)?.nome ?? `#${id}`;
+  const nomesAlvos = alvos.length <= 3 ? alvos.map(nomeDe).join(', ') : `${nomeDe(alvos[0])} e mais ${alvos.length - 1} cooperado(s)`;
   /**
    * Dia sem nenhuma batida (2026-12-08): jornada vazia para o modal lançar os horários.
    * A alocação vem do plantão do dia na escala ou, sem plantão, do primeiro plantão do mês.
@@ -225,8 +229,7 @@ export const MonitoramentoAjuste: React.FC = () => {
     if (!statusLote) { showToast('Selecione o status do ajuste.', 'warning'); return; }
     if (!datasSel.size || !alvos.length) return;
     const total = datasSel.size * alvos.length;
-    const nomes = alvos.length === 1 ? (cooperados.find((c) => c.id === alvos[0])?.nome ?? '1 cooperado') : `${alvos.length} cooperados`;
-    if (!window.confirm(`Aplicar "${rotuloStatus(statusLote)}" em ${datasSel.size} dia(s) para ${nomes} (${total} lançamento(s))?`)) return;
+    if (!window.confirm(`Aplicar "${rotuloStatus(statusLote)}" em ${datasSel.size} dia(s) para ${nomesAlvos} (${total} lançamento(s))?`)) return;
     setSalvando(true);
     try {
       await aplicarAjusteDias({ candidatoIds: alvos, datas: [...datasSel].sort(), status: statusLote, observacao: obsLote.trim() || undefined });
@@ -243,7 +246,7 @@ export const MonitoramentoAjuste: React.FC = () => {
 
   const remover = async () => {
     if (!datasSel.size || !alvos.length) return;
-    if (!window.confirm(`Remover o status de ${datasSel.size} dia(s) para ${alvos.length} cooperado(s)? Os dias voltam a ser avaliados pelos apontamentos.`)) return;
+    if (!window.confirm(`Remover o status de ${datasSel.size} dia(s) para ${nomesAlvos}? Os dias voltam a ser avaliados pelos apontamentos.`)) return;
     setSalvando(true);
     try {
       const r = await removerAjusteDias({ candidatoIds: alvos, datas: [...datasSel].sort() });
@@ -278,7 +281,7 @@ export const MonitoramentoAjuste: React.FC = () => {
         </select>
         {marcados.size > 0 && (
           <div className="aj-marcados">
-            {marcados.size} marcado(s) para o ajuste em massa
+            {marcados.size} marcado(s) para receber o mesmo ajuste do cooperado aberto
             <button type="button" onClick={() => setMarcados(new Set())}>limpar</button>
           </div>
         )}
@@ -338,7 +341,7 @@ export const MonitoramentoAjuste: React.FC = () => {
         {podeEditar && datasSel.size > 0 && (
           <div className="aj-lote">
             <strong>
-              {datasSel.size} dia(s) · {alvos.length === 1 ? (cooperados.find((c) => c.id === alvos[0])?.nome ?? '') : `${alvos.length} cooperados marcados`}
+              {datasSel.size} dia(s) · {nomesAlvos}
             </strong>
             <select className="aj-input" value={statusLote} onChange={(e) => setStatusLote(e.target.value)} aria-label="Status do ajuste">
               <option value="">Status do ajuste...</option>
@@ -430,7 +433,7 @@ export const MonitoramentoAjuste: React.FC = () => {
           </table>
         </div>
         <div className="aj-rodape">
-          Marque os dias (e, à esquerda, os cooperados) para lançar o mesmo status de uma vez. Sem cooperado marcado, o ajuste vale para o cooperado aberto.
+          Marque os dias para lançar o status no cooperado aberto. Para lançar o mesmo status em outros cooperados ao mesmo tempo, marque-os à esquerda.
           O lápis edita os horários da jornada, como na aba Apontamentos — e, em dia sem registro, lança os horários.
         </div>
       </section>
