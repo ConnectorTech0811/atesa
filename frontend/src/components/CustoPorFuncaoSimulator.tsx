@@ -67,6 +67,8 @@ interface CustoPorFuncaoSimulatorProps {
   onAdicionarFuncao?: (funcao: FuncaoCalculada) => void;
   onSalvarParametrosPadrao?: (parametros: Record<string, number>) => Promise<void>;
   podeEditarPadrao?: boolean;
+  /** Mostra só o quadro "Procedimento & Regras de Cálculo" (tela Taxas e Impostos). */
+  somenteRegras?: boolean;
 }
 
 const CARGOS_PADRAO = ['AUXILIAR DE ENFERMAGEM', 'TÉCNICO DE ENFERMAGEM', 'ENFERMEIRO', 'CUIDADOR', 'FONOAUDIÓLOGO', 'FISIOTERAPEUTA'];
@@ -78,6 +80,7 @@ export const CustoPorFuncaoSimulator: React.FC<CustoPorFuncaoSimulatorProps> = (
   onAdicionarFuncao,
   onSalvarParametrosPadrao,
   podeEditarPadrao = false,
+  somenteRegras = false,
 }) => {
   // ── Estados do Simulador Custo por Função ───────────────────────────────────
   // Cargos sempre em caixa alta, sem repetição (cadastrados + padrões)
@@ -465,6 +468,86 @@ export const CustoPorFuncaoSimulator: React.FC<CustoPorFuncaoSimulatorProps> = (
   const th: React.CSSProperties = { background: '#f2f2f2', color: '#333', textAlign: 'left', padding: '7px 10px', fontWeight: 700, borderBottom: '2px solid #c8e6c9' };
   const td0: React.CSSProperties = { padding: '7px 10px', borderBottom: '1px solid #f0f0f0', verticalAlign: 'middle' };
   const td1: React.CSSProperties = { ...td0, background: '#f9f9f9' };
+
+  // ── QUADRO INFORMATIVO: PROCEDIMENTOS & REGRAS DE CÁLCULO ───────────────────
+  const quadroRegras = (
+    <div style={{ ...card, marginTop: 20 }}>
+      <p style={{ ...sectionTitle, color: '#1b5e20' }}>Procedimento & Regras de Cálculo da Planilha Oficial ATESA</p>
+      <table style={{ ...table, fontSize: 12 }}>
+        <thead>
+          <tr>
+            <th style={{ ...th, width: '25%' }}>Rubrica / Conceito</th>
+            <th style={th}>Procedimento e Regra de Cálculo</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td style={{ ...td0, fontWeight: 700 }}>REMUNERAÇÃO</td>
+            <td style={td0}>Valor base informado para a vaga ou plantão.</td>
+          </tr>
+          <tr>
+            <td style={{ ...td1, fontWeight: 700 }}>AJUDA DE CUSTO</td>
+            <td style={td1}>Valor livre informado conforme contrato/edital.</td>
+          </tr>
+          <tr>
+            <td style={{ ...td0, fontWeight: 700 }}>AUXÍLIO TRANSPORTE</td>
+            <td style={td0}><strong>VALOR UNITÁRIO × QUANTIDADES DE DIAS TRABALHADOS</strong> (2 passagens em plantões/procedimento; 15 dias em 12x36; 21 dias em 5x2; 26 dias em 6x1).</td>
+          </tr>
+          <tr>
+            <td style={{ ...td1, fontWeight: 700 }}>AUXÍLIO REFEIÇÃO</td>
+            <td style={td1}><strong>VALOR DIA × QUANTIDADES DE DIAS TRABALHADOS</strong> (1 diária em plantões; 15 dias em 12x36; 21 dias em 5x2; 26 dias em 6x1).</td>
+          </tr>
+          <tr>
+            <td style={{ ...td0, fontWeight: 700 }}>ADICIONAL NOTURNO</td>
+            <td style={td0}>
+              <strong>REMUNERAÇÃO ÷ HORAS TRABALHADAS = VALOR HORA</strong><br />
+              VALOR HORA × 8 HORAS DIA = VALOR DIA<br />
+              VALOR DIA × QUANTIDADES DE DIAS TRABALHADOS = VALOR MÊS<br />
+              VALOR MÊS × 20% = <strong>VALOR DO ADICIONAL NOTURNO</strong>
+            </td>
+          </tr>
+          <tr>
+            <td style={{ ...td1, fontWeight: 700 }}>INSALUBRIDADE</td>
+            <td style={td1}>
+              Calculada sobre o Salário Mínimo legal (R$ {(taxas.salario_minimo_base ?? 1621).toLocaleString('pt-BR')},00):<br />
+              • <strong>Sem risco:</strong> 0,0%<br />
+              • <strong>Baixo:</strong> 10,0% (R$ {((taxas.salario_minimo_base ?? 1621) * 0.1).toFixed(2).replace('.', ',')})<br />
+              • <strong>Médio:</strong> 20,0% (R$ {((taxas.salario_minimo_base ?? 1621) * 0.2).toFixed(2).replace('.', ',')})<br />
+              • <strong>Alto:</strong> 40,0% (R$ {((taxas.salario_minimo_base ?? 1621) * 0.4).toFixed(2).replace('.', ',')})
+            </td>
+          </tr>
+          <tr>
+            <td style={{ ...td0, fontWeight: 700 }}>PERICULOSIDADE</td>
+            <td style={td0}><strong>REMUNERAÇÃO × 30%</strong> (aplicável somente quando não houver insalubridade ativa).</td>
+          </tr>
+          <tr>
+            <td style={{ ...td1, fontWeight: 700 }}>PREMIO INCENTIVO</td>
+            <td style={td1}>Valor fixo digitado conforme premiação acordada.</td>
+          </tr>
+          <tr>
+            <td style={{ ...td0, fontWeight: 700 }}>D.A.R.</td>
+            <td style={td0}><strong>(REMUNERAÇÃO + AD.NOTURNO + INSALUBRIDADE + PERICULOSIDADE) ÷ 12</strong></td>
+          </tr>
+          <tr>
+            <td style={{ ...td1, fontWeight: 700 }}>ABONO NATALINO</td>
+            <td style={td1}><strong>(REMUNERAÇÃO + AD.NOTURNO + INSALUBRIDADE + PERICULOSIDADE + PRÊMIO) ÷ 12</strong></td>
+          </tr>
+          <tr>
+            <td style={{ ...td0, fontWeight: 700 }}>TAXA ADMINISTRATIVA</td>
+            <td style={td0}><strong>Alíquota variável (Padrão {taxaAdmPct}%)</strong> incidente sobre o subtotal de remuneração e encargos.</td>
+          </tr>
+          <tr>
+            <td style={{ ...td1, fontWeight: 700 }}>IMPOSTOS (PIS / COFINS / ISS)</td>
+            <td style={td1}>Cálculo reverso <em>(Grossing up)</em> para embutir PIS ({pisPct}%), COFINS ({cofinsPct}%), ISS ({issPct}%) e IRRF ({irrfFatPct}%) no preço faturado ao cliente.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+
+  if (somenteRegras) {
+    return <div style={{ marginBottom: 24 }}>{quadroRegras}</div>;
+  }
 
   return (
     <div style={{ marginBottom: 24 }}>
@@ -1053,79 +1136,7 @@ export const CustoPorFuncaoSimulator: React.FC<CustoPorFuncaoSimulatorProps> = (
         </div>
       )}
 
-      {/* ── QUADRO INFORMATIVO: PROCEDIMENTOS & REGRAS DE CÁLCULO ───────── */}
-      <div style={{ ...card, marginTop: 20 }}>
-        <p style={{ ...sectionTitle, color: '#1b5e20' }}>Procedimento & Regras de Cálculo da Planilha Oficial ATESA</p>
-        <table style={{ ...table, fontSize: 12 }}>
-          <thead>
-            <tr>
-              <th style={{ ...th, width: '25%' }}>Rubrica / Conceito</th>
-              <th style={th}>Procedimento e Regra de Cálculo</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td style={{ ...td0, fontWeight: 700 }}>REMUNERAÇÃO</td>
-              <td style={td0}>Valor base informado para a vaga ou plantão.</td>
-            </tr>
-            <tr>
-              <td style={{ ...td1, fontWeight: 700 }}>AJUDA DE CUSTO</td>
-              <td style={td1}>Valor livre informado conforme contrato/edital.</td>
-            </tr>
-            <tr>
-              <td style={{ ...td0, fontWeight: 700 }}>AUXÍLIO TRANSPORTE</td>
-              <td style={td0}><strong>VALOR UNITÁRIO × QUANTIDADES DE DIAS TRABALHADOS</strong> (2 passagens em plantões/procedimento; 15 dias em 12x36; 21 dias em 5x2; 26 dias em 6x1).</td>
-            </tr>
-            <tr>
-              <td style={{ ...td1, fontWeight: 700 }}>AUXÍLIO REFEIÇÃO</td>
-              <td style={td1}><strong>VALOR DIA × QUANTIDADES DE DIAS TRABALHADOS</strong> (1 diária em plantões; 15 dias em 12x36; 21 dias em 5x2; 26 dias em 6x1).</td>
-            </tr>
-            <tr>
-              <td style={{ ...td0, fontWeight: 700 }}>ADICIONAL NOTURNO</td>
-              <td style={td0}>
-                <strong>REMUNERAÇÃO ÷ HORAS TRABALHADAS = VALOR HORA</strong><br />
-                VALOR HORA × 8 HORAS DIA = VALOR DIA<br />
-                VALOR DIA × QUANTIDADES DE DIAS TRABALHADOS = VALOR MÊS<br />
-                VALOR MÊS × 20% = <strong>VALOR DO ADICIONAL NOTURNO</strong>
-              </td>
-            </tr>
-            <tr>
-              <td style={{ ...td1, fontWeight: 700 }}>INSALUBRIDADE</td>
-              <td style={td1}>
-                Calculada sobre o Salário Mínimo legal (R$ {(taxas.salario_minimo_base ?? 1621).toLocaleString('pt-BR')},00):<br />
-                • <strong>Sem risco:</strong> 0,0%<br />
-                • <strong>Baixo:</strong> 10,0% (R$ {((taxas.salario_minimo_base ?? 1621) * 0.1).toFixed(2).replace('.', ',')})<br />
-                • <strong>Médio:</strong> 20,0% (R$ {((taxas.salario_minimo_base ?? 1621) * 0.2).toFixed(2).replace('.', ',')})<br />
-                • <strong>Alto:</strong> 40,0% (R$ {((taxas.salario_minimo_base ?? 1621) * 0.4).toFixed(2).replace('.', ',')})
-              </td>
-            </tr>
-            <tr>
-              <td style={{ ...td0, fontWeight: 700 }}>PERICULOSIDADE</td>
-              <td style={td0}><strong>REMUNERAÇÃO × 30%</strong> (aplicável somente quando não houver insalubridade ativa).</td>
-            </tr>
-            <tr>
-              <td style={{ ...td1, fontWeight: 700 }}>PREMIO INCENTIVO</td>
-              <td style={td1}>Valor fixo digitado conforme premiação acordada.</td>
-            </tr>
-            <tr>
-              <td style={{ ...td0, fontWeight: 700 }}>D.A.R.</td>
-              <td style={td0}><strong>(REMUNERAÇÃO + AD.NOTURNO + INSALUBRIDADE + PERICULOSIDADE) ÷ 12</strong></td>
-            </tr>
-            <tr>
-              <td style={{ ...td1, fontWeight: 700 }}>ABONO NATALINO</td>
-              <td style={td1}><strong>(REMUNERAÇÃO + AD.NOTURNO + INSALUBRIDADE + PERICULOSIDADE + PRÊMIO) ÷ 12</strong></td>
-            </tr>
-            <tr>
-              <td style={{ ...td0, fontWeight: 700 }}>TAXA ADMINISTRATIVA</td>
-              <td style={td0}><strong>Alíquota variável (Padrão {taxaAdmPct}%)</strong> incidente sobre o subtotal de remuneração e encargos.</td>
-            </tr>
-            <tr>
-              <td style={{ ...td1, fontWeight: 700 }}>IMPOSTOS (PIS / COFINS / ISS)</td>
-              <td style={td1}>Cálculo reverso <em>(Grossing up)</em> para embutir PIS ({pisPct}%), COFINS ({cofinsPct}%), ISS ({issPct}%) e IRRF ({irrfFatPct}%) no preço faturado ao cliente.</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      {quadroRegras}
     </div>
   );
 };

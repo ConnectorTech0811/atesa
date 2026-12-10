@@ -4,6 +4,7 @@ import { useToast } from '../../components/ToastContext';
 import { usePermissoes } from '../../auth/PermissoesContext';
 import { carregarTaxas, salvarCargos, salvarParametros } from '../../api/taxasApi';
 import { IconPlus, IconTrash } from '../../components/Icons';
+import CustoPorFuncaoSimulator from '../../components/CustoPorFuncaoSimulator';
 import { aliquotaEmPercentual } from '../../utils/aliquotas';
 import { useAuth } from '../../auth/AuthContext';
 import { calcularAcessoFaturamento } from '../../auth/acessoFaturamento';
@@ -314,6 +315,9 @@ const TaxasImpostos: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* Quadro "Procedimento & Regras de Cálculo" (o card Custo por Função saiu desta tela) */}
+      {abaAtiva === 'taxas' && <CustoPorFuncaoSimulator taxas={params} modo="geral" somenteRegras />}
 
       {/* ── ABA 2: CARGOS E FUNÇÕES DA COOPERATIVA ── */}
       {abaAtiva === 'cargos' && (
