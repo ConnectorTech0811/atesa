@@ -11,6 +11,7 @@ import {
   listarTodasReunioes,
   salvarFeedbackReuniao,
 } from '../repositories/reunioesRepository.js';
+import { verificarConflitoAgenda, listarOcupadosOutrasCooperativas } from '../repositories/agendaIntegradaRepository.js';
 import { obterUsuarioAutenticado, obterTipo } from '../../../shared/src/auth.js';
 import { exigirPermissao, temPermissao } from '../../../shared/src/permissoes.js';
 
@@ -67,6 +68,20 @@ router.get('/reunioes', async (req, res) => {
   }
 });
 
+// Agenda integrada: horários ocupados do usuário nas outras cooperativas do grupo (sem detalhes)
+router.get('/reunioes/ocupados-externos', async (req, res) => {
+  const usuario = obterUsuarioAutenticado(req);
+  if (!usuario) return res.status(401).json({ erro: 'Usuário não identificado.' });
+  const de = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.de)) ? String(req.query.de) : new Date().toISOString().slice(0, 10);
+  const ate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.ate)) ? String(req.query.ate) : de;
+  try {
+    res.json(await listarOcupadosOutrasCooperativas(usuario.id, de, ate));
+  } catch (erro) {
+    console.error(erro);
+    res.status(500).json({ erro: 'Erro ao consultar a agenda integrada.' });
+  }
+});
+
 router.get('/empresas/:empresaId/reunioes', async (req, res) => {
   try {
     const reunioes = await listarReunioesPorEmpresa(req.params.empresaId);
@@ -90,6 +105,11 @@ router.post('/reunioes', podeCriarReuniao, async (req, res) => {
   }
 
   try {
+    // Agenda integrada: bloqueia horário já ocupado (nesta ou em outra cooperativa)
+    if (status !== 'cancelada') {
+      const conflito = await verificarConflitoAgenda({ dataHora, empresaId, agendadoPorId: usuario.id });
+      if (conflito) return res.status(409).json({ erro: conflito.mensagem, conflito: true });
+    }
     const id = await inserirReuniao({
       empresaId, trabalhoId, titulo, dataHora, localReuniao, observacoes, status,
       agendadoPorId: usuario.id, agendadoPorNome: usuario.nome,
@@ -109,6 +129,17 @@ router.put('/reunioes/:id', exigirPermissao('agenda.criar', 'agenda.status'), as
   try {
     const reuniao = await buscarReuniaoPorId(req.params.id);
     if (!reuniao) return res.status(404).json({ erro: 'Reunião não encontrada.' });
+    // Agenda integrada: ao remarcar (ou trocar o cliente), o novo horário não pode conflitar
+    const statusFinal = status ?? reuniao.status;
+    if ((dataHora || empresaId) && !['cancelada', 'realizada'].includes(statusFinal)) {
+      const conflito = await verificarConflitoAgenda({
+        dataHora: dataHora ?? reuniao.data_hora,
+        empresaId: empresaId ?? reuniao.empresa_id,
+        agendadoPorId: reuniao.agendado_por_id,
+        ignorarReuniaoId: reuniao.id,
+      });
+      if (conflito) return res.status(409).json({ erro: conflito.mensagem, conflito: true });
+    }
     await atualizarReuniao(req.params.id, { empresaId, titulo, dataHora, localReuniao, observacoes, status });
     res.json({ ok: true });
   } catch (erro) {
@@ -128,6 +159,17 @@ router.patch('/reunioes/:id', podeAlterarStatus, async (req, res) => {
   try {
     const reuniao = await buscarReuniaoPorId(req.params.id);
     if (!reuniao) return res.status(404).json({ erro: 'Reunião não encontrada.' });
+    // Agenda integrada: reativar um compromisso cancelado/realizado não pode criar conflito de horário
+    const livres = ['cancelada', 'realizada'];
+    if (status && !livres.includes(status) && livres.includes(reuniao.status)) {
+      const conflito = await verificarConflitoAgenda({
+        dataHora: reuniao.data_hora,
+        empresaId: reuniao.empresa_id,
+        agendadoPorId: reuniao.agendado_por_id,
+        ignorarReuniaoId: reuniao.id,
+      });
+      if (conflito) return res.status(409).json({ erro: conflito.mensagem, conflito: true });
+    }
     if (status) {
       await atualizarStatusReuniao(req.params.id, status);
     }

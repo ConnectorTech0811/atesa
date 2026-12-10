@@ -10,6 +10,8 @@ import {
   excluirReuniao,
   listarEmpresasExecutivo,
   listarTodasReunioes,
+  listarOcupadosExternos,
+  HorarioOcupadoExterno,
 } from '../../api/executivoApi';
 import { Empresa, listarEmpresas } from '../../api/empresasApi';
 import { useAuth } from '../../auth/AuthContext';
@@ -166,6 +168,11 @@ const AgendaSupervisao: React.FC = () => {
   const [modalCriarAberto, setModalCriarAberto] = useState(false);
   const [reuniaoSelecionada, setReuniaoSelecionada] = useState<Reuniao | null>(null);
   const [editandoReuniao, setEditandoReuniao] = useState(false);
+  // Erro mostrado dentro do modal (ex.: conflito de horário), para não ficar escondido atrás dele
+  const [erroModal, setErroModal] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  // Agenda integrada: horários já ocupados em outra cooperativa do grupo no dia escolhido (sem detalhes)
+  const [ocupadosExternos, setOcupadosExternos] = useState<HorarioOcupadoExterno[]>([]);
 
   // Formulário de evento
   const [form, setForm] = useState({
@@ -183,6 +190,18 @@ const AgendaSupervisao: React.FC = () => {
   const mesAnoRef = useRef<HTMLDivElement>(null);
   const [menuMesAnoAberto, setMenuMesAnoAberto] = useState(false);
   const [anoSelecionadoPicker, setAnoSelecionadoPicker] = useState(dataAtual.getFullYear());
+
+  useEffect(() => {
+    if (!modalCriarAberto || !/^\d{4}-\d{2}-\d{2}$/.test(form.data)) {
+      setOcupadosExternos([]);
+      return;
+    }
+    let ativo = true;
+    listarOcupadosExternos(form.data)
+      .then((lista) => { if (ativo) setOcupadosExternos(lista); })
+      .catch(() => { if (ativo) setOcupadosExternos([]); });
+    return () => { ativo = false; };
+  }, [modalCriarAberto, form.data]);
 
   // Fechar dropdowns ao clicar fora
   useEffect(() => {
@@ -434,6 +453,7 @@ const AgendaSupervisao: React.FC = () => {
     });
     setEditandoReuniao(false);
     setReuniaoSelecionada(null);
+    setErroModal('');
     setModalCriarAberto(true);
   };
 
@@ -453,15 +473,18 @@ const AgendaSupervisao: React.FC = () => {
     });
     setReuniaoSelecionada(r);
     setEditandoReuniao(true);
+    setErroModal('');
     setModalCriarAberto(true);
   };
 
   const handleSalvar = async () => {
     if (!form.titulo || !form.data || !form.horaInicio) {
-      setErro('Informe o título, data e horário do evento.');
+      setErroModal('Informe o título, data e horário do evento.');
       return;
     }
     const dataHora = `${form.data}T${form.horaInicio}:00`;
+    setSalvando(true);
+    setErroModal('');
     try {
       if (editandoReuniao && reuniaoSelecionada) {
         await atualizarReuniao(reuniaoSelecionada.id, {
@@ -488,7 +511,9 @@ const AgendaSupervisao: React.FC = () => {
       await carregarDados();
       setTimeout(() => setAlertaSucesso(''), 3000);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao salvar compromisso.');
+      setErroModal(e instanceof Error ? e.message : 'Erro ao salvar compromisso.');
+    } finally {
+      setSalvando(false);
     }
   };
 
@@ -514,7 +539,10 @@ const AgendaSupervisao: React.FC = () => {
         setReuniaoSelecionada(prev => prev ? { ...prev, status } : null);
       }
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao atualizar status.');
+      const msg = e instanceof Error ? e.message : 'Erro ao atualizar status.';
+      setErro(msg);
+      // O painel de detalhes fica por cima da página: avisa também em primeiro plano
+      if (reuniaoSelecionada) window.alert(msg);
     }
   };
 
@@ -1299,7 +1327,7 @@ const AgendaSupervisao: React.FC = () => {
                   <input
                     type="date"
                     value={form.data}
-                    onChange={(e) => setForm(p => ({ ...p, data: e.target.value }))}
+                    onChange={(e) => { setErroModal(''); setForm(p => ({ ...p, data: e.target.value })); }}
                   />
                 </div>
                 <div className="gcal-form-field">
@@ -1307,10 +1335,30 @@ const AgendaSupervisao: React.FC = () => {
                   <input
                     type="time"
                     value={form.horaInicio}
-                    onChange={(e) => setForm(p => ({ ...p, horaInicio: e.target.value }))}
+                    onChange={(e) => { setErroModal(''); setForm(p => ({ ...p, horaInicio: e.target.value })); }}
                   />
                 </div>
               </div>
+
+              {erroModal && (
+                <div role="alert" style={{ background: '#fce8e6', color: '#c5221f', padding: '10px 12px', fontSize: 13, borderRadius: 6, border: '1px solid #fad2cf', display: 'flex', alignItems: 'flex-start', gap: 8, margin: '4px 0 12px' }}>
+                  <IconAlert size={16} /> <span>{erroModal}</span>
+                </div>
+              )}
+
+              {ocupadosExternos.length > 0 && (
+                <div style={{ background: '#fef7e0', color: '#8a5300', padding: '10px 12px', fontSize: 12.5, borderRadius: 6, border: '1px solid #feefc3', margin: '4px 0 12px' }}>
+                  <strong>Você já está ocupado neste dia em outra cooperativa do grupo:</strong>{' '}
+                  {ocupadosExternos.map((o) => {
+                    const ini = String(o.inicio).slice(11, 16);
+                    const [h, m] = ini.split(':').map(Number);
+                    const fimMin = h * 60 + m + (o.duracao_minutos || 60);
+                    const fim = `${String(Math.floor(fimMin / 60) % 24).padStart(2, '0')}:${String(fimMin % 60).padStart(2, '0')}`;
+                    return `${ini}–${fim}`;
+                  }).join(', ')}
+                  . Os detalhes não são exibidos.
+                </div>
+              )}
 
               <div className="gcal-form-field">
                 <label>Empresa / Cliente / Tomador</label>
@@ -1372,8 +1420,8 @@ const AgendaSupervisao: React.FC = () => {
               <button className="gcal-btn-cancel" onClick={() => setModalCriarAberto(false)}>
                 Cancelar
               </button>
-              <button className="gcal-btn-save" onClick={handleSalvar}>
-                Salvar
+              <button className="gcal-btn-save" onClick={handleSalvar} disabled={salvando}>
+                {salvando ? 'Verificando agenda…' : 'Salvar'}
               </button>
             </div>
           </div>

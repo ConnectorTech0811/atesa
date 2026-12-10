@@ -324,6 +324,16 @@ export function atualizarReuniao(id: number, dados: {
   return apiPut<{ ok: boolean }>(`/reunioes/${id}`, dados);
 }
 
+/** Agenda integrada: horários em que o usuário já está ocupado nas outras cooperativas do grupo (sem detalhes). */
+export interface HorarioOcupadoExterno {
+  inicio: string;
+  duracao_minutos: number;
+}
+
+export function listarOcupadosExternos(de: string, ate: string = de): Promise<HorarioOcupadoExterno[]> {
+  return apiGet<HorarioOcupadoExterno[]>(`/reunioes/ocupados-externos?de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}`);
+}
+
 export function excluirReuniao(id: number): Promise<{ ok: boolean }> {
   return apiDelete<{ ok: boolean }>(`/reunioes/${id}`);
 }
