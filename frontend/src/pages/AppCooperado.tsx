@@ -197,6 +197,31 @@ function jornadaPrevistaDaVaga(horario?: string | null, tipoEscala?: string | nu
   return 12;
 }
 
+// ── Cópia local dos dados do portal (para abrir o app sem internet) ──────────
+const CHAVE_CACHE_PORTAL = 'atesa_cooperado_dados';
+
+function salvarCachePortal(token: string, dados: DadosPortalCooperado) {
+  try {
+    localStorage.setItem(CHAVE_CACHE_PORTAL, JSON.stringify({ token, salvoEm: new Date().toISOString(), dados }));
+  } catch { }
+}
+
+function lerCachePortal(token: string): { salvoEm: string; dados: DadosPortalCooperado } | null {
+  try {
+    const bruto = localStorage.getItem(CHAVE_CACHE_PORTAL);
+    if (!bruto) return null;
+    const c = JSON.parse(bruto);
+    return c && c.token === token && c.dados ? { salvoEm: c.salvoEm, dados: c.dados } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Só 401/403 significam sessão inválida; sem rede ou servidor fora do ar a sessão continua. */
+function sessaoRecusada(e: any): boolean {
+  return e?.status === 401 || e?.status === 403;
+}
+
 export const AppCooperado: React.FC = () => {
   const history = useHistory();
   const location = useLocation();
@@ -252,6 +277,8 @@ export const AppCooperado: React.FC = () => {
 
   // ── Conectividade & Rede ───────────────────────────────────────────────────
   const [online, setOnline] = useState<boolean>(navigator.onLine);
+  // Data/hora da cópia local em uso quando o app abriu sem conseguir falar com o servidor
+  const [dadosOfflineDesde, setDadosOfflineDesde] = useState<string | null>(null);
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -430,9 +457,16 @@ export const AppCooperado: React.FC = () => {
       setToken(tokenFinal);
       localStorage.setItem('atesa_cooperado_token', tokenFinal);
       carregarDadosPortal(tokenFinal).catch((err) => {
-        console.warn('Sessão expirada ou token inválido:', err);
-        localStorage.removeItem('atesa_cooperado_token');
-        setToken('');
+        console.warn('Não foi possível carregar o app:', err);
+        if (sessaoRecusada(err)) {
+          localStorage.removeItem('atesa_cooperado_token');
+          localStorage.removeItem(CHAVE_CACHE_PORTAL);
+          setToken('');
+        } else {
+          setErroLoginApp(navigator.onLine
+            ? 'Não foi possível conectar ao servidor. Tente novamente em instantes.'
+            : 'Sem internet. Para usar o app offline, abra-o conectado ao menos uma vez.');
+        }
       });
     } else {
       setCarregando(false);
@@ -502,11 +536,24 @@ export const AppCooperado: React.FC = () => {
     }
   };
 
-  const carregarDadosPortal = async (tokenAtivo: string) => {
-    setCarregando(true);
+  const carregarDadosPortal = async (tokenAtivo: string, opcoes: { silencioso?: boolean } = {}) => {
+    if (!opcoes.silencioso) setCarregando(true);
     setErro('');
     try {
-      const res = await obterPortalCooperado(tokenAtivo);
+      let res: DadosPortalCooperado;
+      let offline = false;
+      try {
+        res = await obterPortalCooperado(tokenAtivo);
+        salvarCachePortal(tokenAtivo, res);
+        setDadosOfflineDesde(null);
+      } catch (e: any) {
+        // Sem internet (ou servidor fora do ar): abre com a última cópia salva no aparelho
+        const cache = sessaoRecusada(e) ? null : lerCachePortal(tokenAtivo);
+        if (!cache) throw e;
+        res = cache.dados;
+        offline = true;
+        setDadosOfflineDesde(cache.salvoEm);
+      }
       setDados(res);
 
       if (res.alocacaoAtual) {
@@ -548,21 +595,36 @@ export const AppCooperado: React.FC = () => {
         }
 
         carregarApontamentosLocais(res.candidato.id);
-        sincronizarHistoricoHojeDoServidor(tokenAtivo, res.candidato.id);
+        if (!offline) sincronizarHistoricoHojeDoServidor(tokenAtivo, res.candidato.id);
       }
     } catch (e: any) {
       setErro(e.message || 'Erro ao carregar dados do cooperado.');
       throw e;
     } finally {
-      setCarregando(false);
+      if (!opcoes.silencioso) setCarregando(false);
     }
   };
+
+  // Ao voltar a internet: atualiza os dados e envia as batidas feitas offline
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+  useEffect(() => {
+    if (!online || !tokenRef.current || !dados?.candidato) return;
+    carregarDadosPortal(tokenRef.current, { silencioso: true }).catch((e) => {
+      if (sessaoRecusada(e)) handleLogoutApp();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online]);
 
   // ── Login Direto no App Exclusivo para Cooperados ───────────────────────────
   const handleLoginDiretoApp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!loginInput || !senhaInput) {
       setErroLoginApp('Informe seu CPF ou E-mail e a Senha cadastrada.');
+      return;
+    }
+    if (!navigator.onLine) {
+      setErroLoginApp('Sem internet. O primeiro acesso precisa de conexão; depois o app funciona offline.');
       return;
     }
     setEntrandoApp(true);
@@ -686,6 +748,8 @@ export const AppCooperado: React.FC = () => {
 
   const handleLogoutApp = () => {
     localStorage.removeItem('atesa_cooperado_token');
+    localStorage.removeItem(CHAVE_CACHE_PORTAL);
+    setDadosOfflineDesde(null);
     setToken('');
     setDados(null);
 
@@ -2111,6 +2175,15 @@ export const AppCooperado: React.FC = () => {
             </div>
           </div>
         </header>
+
+        {dadosOfflineDesde && (
+          <div style={{
+            background: '#fef3c7', color: '#92400e', padding: '8px 14px', fontSize: 12, fontWeight: 700,
+            margin: '0 16px 10px', borderRadius: 10, border: '1px solid #fcd34d'
+          }}>
+            Sem conexão: exibindo dados salvos em {new Date(dadosOfflineDesde).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}. As batidas ficam gravadas no celular e são enviadas quando a internet voltar.
+          </div>
+        )}
 
         {/* ── NOTIFICAÇÕES TOAST / ALERTAS ─────────────────────────────────── */}
         {notificacaoSucesso && (
