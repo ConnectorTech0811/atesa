@@ -25,6 +25,7 @@ const TIPOS_VALIDOS = [
   'faturamento',
   'financeiro',
   'suporte',
+  'juridico',
   'escalista',
 ];
 

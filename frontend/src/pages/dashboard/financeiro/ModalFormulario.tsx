@@ -6,7 +6,7 @@ import { BancoSelect } from '../../../components/BancoSelect';
 export interface CampoFormulario {
   nome: string;
   rotulo: string;
-  tipo?: 'texto' | 'numero' | 'data' | 'mes' | 'select' | 'textarea' | 'arquivo' | 'checkbox' | 'banco';
+  tipo?: 'texto' | 'numero' | 'data' | 'mes' | 'select' | 'textarea' | 'arquivo' | 'checkbox' | 'banco' | 'personalizado';
   obrigatorio?: boolean;
   opcoes?: { valor: string | number; rotulo: string }[];
   placeholder?: string;
@@ -17,6 +17,8 @@ export interface CampoFormulario {
   formatar?: (valor: string, valores: ValoresFormulario) => string; // máscara aplicada ao digitar
   validar?: (valor: unknown, valores: ValoresFormulario) => string | null; // devolve a mensagem de erro
   campoCodigo?: string; // tipo 'banco': campo que recebe o código do banco escolhido
+  /** tipo 'personalizado': desenha o campo (ex.: busca de cooperado); `definir` grava valores no formulário. */
+  renderizar?: (valores: ValoresFormulario, definir: (nome: string, valor: unknown) => void) => React.ReactNode;
 }
 
 export type ValoresFormulario = Record<string, any>;
@@ -105,6 +107,8 @@ export const ModalFormulario: React.FC<Props> = ({ titulo, descricao, campos, va
         return <input type="month" value={v} onChange={(e) => set(c.nome, e.target.value)} required={c.obrigatorio} />;
       case 'banco':
         return <BancoSelect value={v} onChange={(nome, codigo) => { set(c.nome, nome); if (codigo && c.campoCodigo) set(c.campoCodigo, codigo); }} />;
+      case 'personalizado':
+        return c.renderizar?.(valores, set) ?? null;
       case 'numero':
         return <input type="text" inputMode="decimal" value={v} onChange={(e) => set(c.nome, e.target.value)} required={c.obrigatorio} placeholder={c.placeholder ?? 'Ex: 1.234,56'} />;
       default:

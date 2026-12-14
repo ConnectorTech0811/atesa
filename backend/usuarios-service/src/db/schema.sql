@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
     'faturamento',
     'financeiro',
     'suporte',
+    'juridico',
     'enfermeira',
     'enfermeiro',
     'escalista'

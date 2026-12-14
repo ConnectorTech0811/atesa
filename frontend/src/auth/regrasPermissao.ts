@@ -22,7 +22,9 @@ export const MODULOS_PADRAO: Record<string, string[]> = {
   supervisao_adm: ['monitoramento', 'agenda', 'empresas', 'parametro'],
   faturamento: ['empresas', 'taxas', 'esocial_fechamento', 'parametro'],
   financeiro: ['taxas', 'financeiro', 'parametro'],
-  suporte: ['usuarios', 'empresas', 'executivo', 'agenda', 'permissoes', 'parametro', 'ra', 'beneficios', 'esocial', 'esocial_folha', 'esocial_fechamento', 'monitoramento', 'taxas', 'financeiro'],
+  suporte: ['usuarios', 'empresas', 'executivo', 'agenda', 'permissoes', 'parametro', 'ra', 'beneficios', 'esocial', 'esocial_folha', 'esocial_fechamento', 'monitoramento', 'taxas', 'financeiro', 'juridico'],
+  // Jurídico (2026-12-14): processos, prazos, contratos, ocorrências e dossiê do cooperado
+  juridico: ['juridico'],
   escalista: [],
 };
 

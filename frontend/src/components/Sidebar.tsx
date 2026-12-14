@@ -6,6 +6,7 @@ import { calcularAcessoFaturamento } from '../auth/acessoFaturamento';
 import { podeVerFinanceiro } from '../auth/acessoFinanceiro';
 import { relatoriosPermitidos } from '../auth/acessoRelatorios';
 import { calcularAcessoEscalas } from '../auth/acessoEscalas';
+import { podeVerJuridico } from '../auth/acessoJuridico';
 import { getAppName, getLogoPath } from '../theme/applyTheme';
 import './Sidebar.css';
 
@@ -125,6 +126,17 @@ const IconEnfermeira = () => (
   </svg>
 );
 
+// Jurídico: balança
+const IconJuridico = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <line x1="12" y1="3" x2="12" y2="21" />
+    <line x1="7" y1="21" x2="17" y2="21" />
+    <path d="M5 7h14" />
+    <path d="M5 7l-3 7a3 3 0 0 0 6 0z" />
+    <path d="M19 7l-3 7a3 3 0 0 0 6 0z" />
+  </svg>
+);
+
 interface SubItem {
   path: string;
   label: string;
@@ -157,6 +169,7 @@ const MENU_POR_PERFIL: Record<string, MenuItem[]> = {
     { label: 'Taxas e Impostos', path: '/dashboard/taxas', icone: IconPercent },
     { label: 'Fechamento eSocial', path: '/dashboard/esocial-fechamento', icone: IconClipboard },
     { label: 'eSocial — Folha e Lotes', path: '/dashboard/esocial-folha', icone: IconClipboard },
+    { label: 'Jurídico', path: '/dashboard/juridico', icone: IconJuridico },
     // { label: 'Ocorrências', path: '/dashboard/ocorrencias', icone: IconClipboard }, // TODO: ativar quando módulo Ocorrências for priorizado
   ],
   consultor: [
@@ -320,6 +333,9 @@ const Sidebar: React.FC<Props> = ({ collapsed, onToggle }) => {
       { id: 'esocial_folha', path: '/dashboard/esocial-folha', label: 'eSocial — Folha e Lotes', icone: IconClipboard },
     ];
 
+    // Jurídico: aparece se ao menos um item do módulo estiver liberado (ver auth/acessoJuridico.ts)
+    if (podeVerJuridico(usuario.perfil, permissoes)) menu.push({ label: 'Jurídico', path: '/dashboard/juridico', icone: IconJuridico });
+
     // Regra única (auth/regrasPermissao.ts): vale também para o Suporte (o que for desmarcado some do menu)
     for (const item of todosModulosMenu) {
       if (temPermissao(item.id)) {
@@ -349,6 +365,7 @@ const Sidebar: React.FC<Props> = ({ collapsed, onToggle }) => {
       '/dashboard/taxas',
       '/dashboard/esocial-fechamento',
       '/dashboard/esocial-folha',
+      '/dashboard/juridico',
     ];
 
     return incluirFaturamento(menu).sort((a, b) => {

@@ -232,7 +232,8 @@ router.post('/candidatos/:id/documentos', (req, res, next) => {
 
 // Usuário interno: mesmas permissões da listagem de documentos do cooperado
 router.get(['/documentos/:id/download', '/api/beneficios/documentos/:id/download'], async (req, res) => {
-  const u = verificar(req, res, ['beneficios', 'ra']); if (!u) return;
+  // Jurídico (2026-12-14): consulta pelo dossiê do cooperado
+  const u = verificar(req, res, ['beneficios', 'ra', 'juridico.dossie']); if (!u) return;
   try {
     const doc = await obterDocumento(req.params.id);
     if (!doc) return res.status(404).json({ erro: 'Documento não encontrado.' });

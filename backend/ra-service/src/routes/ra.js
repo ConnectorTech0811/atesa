@@ -252,11 +252,16 @@ router.get('/ra/suporte/cooperados', async (req, res) => {
 });
 
 router.get('/ra/suporte/cooperados/:id', async (req, res) => {
-  const usuario = verificar(req, res, ['ra', 'beneficios']);
+  // Jurídico (2026-12-14): ficha de adesão assinada pelo dossiê do cooperado
+  const usuario = verificar(req, res, ['ra', 'beneficios', 'juridico.dossie']);
   if (!usuario) return;
   try {
     const detalhe = await buscarSuporteCooperadoDetalhe(req.params.id);
     if (!detalhe) return res.status(404).json({ erro: 'Cooperado não encontrado.' });
+    const soJuridico = !temPermissao(req, 'ra') && !temPermissao(req, 'beneficios');
+    if (soJuridico && detalhe.tipo_contratacao === 'interno' && !podeVerInterno(req)) {
+      return res.status(403).json({ erro: 'Acesso restrito: cooperado interno.' });
+    }
     res.json(detalhe);
   } catch (e) {
     console.error('Erro ao buscar detalhe do cooperado no suporte:', e);

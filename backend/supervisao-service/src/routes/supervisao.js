@@ -3,6 +3,7 @@ import { vincularResponsaveisDaEmpresa } from '../repositories/comissoesReposito
 import { obterTipo, obterUsuarioAutenticado } from '../../../shared/src/auth.js';
 import { podeAcessarItemMonitoramento, exigirAcesso } from './acesso.js';
 import financeiroRoutes from './financeiro.js';
+import juridicoRoutes from './juridico.js';
 import {
   listarFechamentos,
   historicoFechamento,
@@ -951,6 +952,9 @@ router.post(p3('/faturamento/processos/:id/cancelar'), exigirFaturamento, async 
 
 // ── 15. Comissões, notas fiscais, cobranças e recebimentos (routes/financeiro.js) ─
 router.use(financeiroRoutes);
+
+// ── Jurídico: processos, prazos, contratos, ocorrências e dossiê (routes/juridico.js) ─
+router.use(juridicoRoutes);
 
 // ── Solicitações de abertura / reabertura de vagas ───────────────────────────
 // Consulta e registro do pedido do cliente: quem trabalha na Supervisão (apontamentos ou cooperados).

@@ -12,6 +12,7 @@ export type TipoUsuario =
   | 'faturamento'
   | 'financeiro'
   | 'suporte'
+  | 'juridico'
   | 'escalista'
   | 'cooperado';
 
@@ -27,6 +28,7 @@ export const TIPOS_USUARIO: { valor: TipoUsuario; rotulo: string }[] = [
   { valor: 'faturamento', rotulo: 'Faturamento' },
   { valor: 'financeiro', rotulo: 'Financeiro' },
   { valor: 'suporte', rotulo: 'Suporte' },
+  { valor: 'juridico', rotulo: 'Jurídico' },
   { valor: 'escalista', rotulo: 'Escalista (somente Escalas)' },
 ];
 

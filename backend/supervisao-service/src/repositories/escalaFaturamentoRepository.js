@@ -734,7 +734,7 @@ const DIAS_PERIODO = { '1d': 1, '7d': 7, '15d': 15 };
 export const ROTULO_PERFIL = {
   administrador: 'Administrador', consultor: 'Consultor', executivo_contas: 'Executivo de Contas', parametro: 'Parâmetro',
   ra: 'RA', beneficios: 'Benefícios', supervisao: 'Supervisão', supervisao_adm: 'Supervisão Adm', faturamento: 'Faturamento', financeiro: 'Financeiro',
-  suporte: 'Suporte', escalista: 'Escalista',
+  suporte: 'Suporte', juridico: 'Jurídico', escalista: 'Escalista',
 };
 const MAX_DIAS_PERSONALIZADO = 366;
 

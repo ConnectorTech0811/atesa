@@ -58,6 +58,7 @@ const PAGINA_INICIAL_POR_PERFIL: Record<string, string> = {
   faturamento: '/dashboard/empresas',
   financeiro: '/dashboard/taxas',
   suporte: '/dashboard/usuarios',
+  juridico: '/dashboard/juridico',
   escalista: '/dashboard/monitoramento/escalas',
 };
 

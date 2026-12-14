@@ -145,6 +145,16 @@ export const FUNCIONALIDADES = [
       { id: 'taxas.editar', label: 'Editar alíquotas de INSS, ISS, PIS, COFINS e CSLL' },
     ],
   },
+  {
+    id: 'juridico',
+    label: 'Jurídico',
+    itens: [
+      { id: 'juridico.processos', label: 'Processos, prazos e audiências' },
+      { id: 'juridico.contratos', label: 'Contratos de clientes' },
+      { id: 'juridico.ocorrencias', label: 'Notificações e ocorrências' },
+      { id: 'juridico.dossie', label: 'Dossiê do cooperado (dados pessoais, adesão, documentos e pagamentos — somente leitura)' },
+    ],
+  },
 ] satisfies { id: string; label: string; itens: { id: string; label: string }[] }[];
 
 type FuncionalidadeId = string;

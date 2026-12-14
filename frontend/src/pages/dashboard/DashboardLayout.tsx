@@ -32,6 +32,8 @@ import Financeiro from './financeiro/Financeiro';
 import RelatoriosFinanceiros from './financeiro/RelatoriosFinanceiros';
 import { relatoriosPermitidos } from '../../auth/acessoRelatorios';
 import { calcularAcessoEscalas } from '../../auth/acessoEscalas';
+import { podeVerJuridico } from '../../auth/acessoJuridico';
+import Juridico from './juridico/Juridico';
 // import Ocorrencias from './Ocorrencias'; // TODO: ativar quando módulo Ocorrências for priorizado
 import './DashboardLayout.css';
 
@@ -48,6 +50,7 @@ const PAGINA_INICIAL_POR_PERFIL: Record<string, string> = {
   faturamento: '/dashboard/empresas',
   financeiro: '/dashboard/taxas',
   suporte: '/dashboard/usuarios',
+  juridico: '/dashboard/juridico',
   escalista: '/dashboard/monitoramento/escalas',
 };
 
@@ -201,6 +204,12 @@ const DashboardLayout: React.FC = () => {
               </Route>
               <Route exact path="/dashboard/relatorios-financeiros">
                 {relatoriosPermitidos(usuario.perfil, permissoes).length ? <RelatoriosFinanceiros /> : <Redirect to={paginaInicial} />}
+              </Route>
+              <Route exact path="/dashboard/juridico">
+                {podeVerJuridico(usuario.perfil, permissoes) ? <Juridico />
+                  : paginaInicial === '/dashboard/juridico'
+                    ? <div style={{ padding: 32, color: '#666' }}>Seu acesso ao Jurídico foi bloqueado em Permissões e Grupos. Fale com o administrador.</div>
+                    : <Redirect to={paginaInicial} />}
               </Route>
               <Route exact path="/dashboard/supervisao">
                 {podeAcessarRota('/dashboard/supervisao') ? <Supervisao /> : semAcesso('/dashboard/supervisao')}
