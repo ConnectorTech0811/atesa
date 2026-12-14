@@ -425,7 +425,10 @@ export function listarLogsAuditoriaMonitoramento(filtros: FiltrosLogs = {}): Pro
 export interface StatusAjusteDia { valor: string; rotulo: string }
 export interface CooperadoAjuste { id: number; nome: string; matricula: string | null; clientes: string | null; dias_ajustados: number }
 export interface AjusteDia { data: string; status: string; observacao: string | null; usuario_nome: string | null; usuario_perfil: string | null; atualizado_em: string }
-export interface EscalaDiaAjuste { data: string; hora_inicio: string; hora_fim: string; status: string; alocacao_id?: number | null; empresa_id?: number | null; nome_empresa?: string | null }
+export interface DescontosVagaAjuste { desconta_refeicao?: number | null; tempo_refeicao?: number | null; desconta_pausa?: number | null; tempo_pausa?: number | null }
+export interface EscalaDiaAjuste extends DescontosVagaAjuste { data: string; hora_inicio: string; hora_fim: string; status: string; alocacao_id?: number | null; empresa_id?: number | null; nome_empresa?: string | null }
+/** Alocação do mês com o horário cadastrado na vaga (base do Excedente/Atraso sem plantão na escala). */
+export interface AlocacaoHorarioAjuste extends DescontosVagaAjuste { alocacao_id: number; empresa_id: number | null; data_inicio: string | null; data_fim: string | null; horario: string }
 
 export function listarStatusAjuste(): Promise<StatusAjusteDia[]> {
   return apiGet<StatusAjusteDia[]>('/supervisao/ajuste/status');
@@ -435,7 +438,7 @@ export function listarCooperadosAjuste(filtros: { competencia: string; empresaId
   return apiGet<CooperadoAjuste[]>(`/supervisao/ajuste/cooperados${buildQuery(filtros)}`);
 }
 
-export function obterDiasAjuste(candidatoId: number, competencia: string): Promise<{ ajustes: AjusteDia[]; escalas: EscalaDiaAjuste[] }> {
+export function obterDiasAjuste(candidatoId: number, competencia: string): Promise<{ ajustes: AjusteDia[]; escalas: EscalaDiaAjuste[]; alocacoes?: AlocacaoHorarioAjuste[] }> {
   return apiGet(`/supervisao/ajuste/dias${buildQuery({ candidatoId, competencia })}`);
 }
 

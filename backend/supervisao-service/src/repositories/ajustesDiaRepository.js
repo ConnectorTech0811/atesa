@@ -142,15 +142,34 @@ export async function obterDiasAjuste({ candidatoId, competencia } = {}) {
     [escalas] = await pool.query(
       `SELECT DATE_FORMAT(s.data, '%Y-%m-%d') AS data, TIME_FORMAT(s.hora_inicio, '%H:%i') AS hora_inicio,
               TIME_FORMAT(s.hora_fim, '%H:%i') AS hora_fim, s.status, s.alocacao_id,
-              COALESCE(s.empresa_id, a.empresa_id) AS empresa_id, e.nome_empresa
+              COALESCE(s.empresa_id, a.empresa_id) AS empresa_id, e.nome_empresa,
+              v.desconta_refeicao, v.tempo_refeicao, v.desconta_pausa, v.tempo_pausa
          FROM supervisao_escalas s
          LEFT JOIN ra_alocacoes a ON a.id = s.alocacao_id
          LEFT JOIN empresas e ON e.id = COALESCE(s.empresa_id, a.empresa_id)
+         LEFT JOIN parametro_vagas v ON v.id = COALESCE(s.vaga_id, a.vaga_id)
         WHERE s.candidato_id = ? AND s.data BETWEEN ? AND ? AND s.status <> 'cancelada' ORDER BY s.data, s.hora_inicio`,
       [id, inicio, fim]
     );
   } catch { /* tabela de escalas ainda não criada */ }
-  return { ajustes, escalas };
+  // Horário cadastrado na vaga das alocações do mês: base do Excedente/Atraso nos dias sem plantão na escala
+  let alocacoes = [];
+  try {
+    [alocacoes] = await pool.query(
+      `SELECT a.id AS alocacao_id, a.empresa_id, DATE_FORMAT(a.data_inicio, '%Y-%m-%d') AS data_inicio,
+              DATE_FORMAT(a.data_fim, '%Y-%m-%d') AS data_fim, v.horario,
+              v.desconta_refeicao, v.tempo_refeicao, v.desconta_pausa, v.tempo_pausa
+         FROM ra_alocacoes a
+         JOIN parametro_vagas v ON v.id = a.vaga_id
+        WHERE a.candidato_id = ? AND a.status <> 'cancelada'
+          AND (a.data_inicio IS NULL OR a.data_inicio <= ?)
+          AND (a.data_fim IS NULL OR a.data_fim >= ?)
+          AND v.horario IS NOT NULL AND v.horario <> ''
+        ORDER BY a.data_inicio DESC, a.id DESC`,
+      [id, fim, inicio]
+    );
+  } catch { /* parâmetros de vaga indisponíveis */ }
+  return { ajustes, escalas, alocacoes };
 }
 
 /** Clientes do cooperado no período, por alocação ou escala (para o escopo e as travas de fechamento). */

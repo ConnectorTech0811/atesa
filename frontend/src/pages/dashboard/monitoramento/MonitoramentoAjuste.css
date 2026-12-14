@@ -68,3 +68,7 @@
 .aj-sit-vazio { color: #cbd5e1; padding: 0; }
 
 .aj-rodape { margin-top: 10px; font-size: 12px; color: #64748b; }
+
+/* Excedente / Atraso em relação ao horário cadastrado (2026-12-14) */
+.aj-excedente { color: #15803d; font-weight: 600; }
+.aj-atraso { color: #b91c1c; font-weight: 600; }
