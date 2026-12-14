@@ -160,11 +160,21 @@ export const CONFIG_PADRAO_ATESA = Object.freeze({
   rubrica_remuneracao: '1010',
   rubrica_inss: '3100',
   rubrica_irrf: '3500',
-  // Cadastros de tabela: cooperativa de trabalho = PJ em geral (99) com indCoop 1.
-  // Natureza da rubrica 1010 a confirmar com a contabilidade.
+  // Cadastros de tabela conforme o que já está no eSocial da ATESA (extraído do portal pelo Caio, 2026-12-14):
+  // S-1000 desde 07/2018, classTrib 99, indCoop 1 (cooperativa de trabalho), natureza jurídica 2143.
+  ini_valid_tabelas: '2018-07',
   class_trib: '99',
   ind_coop: '1',
-  nat_rubr_remuneracao: '1000',
+  // S-1005: no portal está 8650-0/04 (fisioterapia), divergente do cartão CNPJ. O Caio recomenda corrigir
+  // para 8650-0/01 (atividades de enfermagem), a atividade principal da Receita. RAT 1, FAP 0,5000.
+  cnae_prep: '8650001',
+  aliq_rat: '1',
+  fap: '0.5000',
+  // S-1020: lotação "ATESA" (tipo 01, sem inscrição), FPAS 515. Código de terceiros ainda não informado.
+  cod_lotacao: 'ATESA',
+  fpas: '515',
+  // S-1010: a rubrica 1010 (Ato Cooperativo) está cadastrada com natureza 3520 (remuneração de cooperado), não 1000.
+  nat_rubr_remuneracao: '3520',
 });
 
 // Enquanto a ATESA homologa (testes da Edilene), o sistema só fala com a Produção Restrita (ambiente 2).

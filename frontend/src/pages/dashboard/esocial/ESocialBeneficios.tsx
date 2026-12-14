@@ -609,14 +609,14 @@ export const SecaoConfig: React.FC<{ config: ConfigESocial; certificado: Situaca
         {campo('ind_coop', 'Indicativo de cooperativa', '1 = cooperativa de trabalho')}
       </div>
       <div className="form-row">
-        {campo('cnae_prep', 'CNAE preponderante (7 dígitos)')}
+        {campo('cnae_prep', 'CNAE preponderante (7 dígitos)', '8650001 = enfermagem (no eSocial consta 8650004, a corrigir)')}
         {campo('aliq_rat', 'Alíquota RAT (1, 2 ou 3)')}
         {campo('fap', 'FAP (0,5000 a 2,0000)')}
       </div>
       <div className="form-row">
         {campo('fpas', 'FPAS (3 dígitos)')}
-        {campo('cod_tercs', 'Código de terceiros (4 dígitos)')}
-        {campo('nat_rubr_remuneracao', 'Natureza da rubrica de remuneração', 'Tabela 03 do eSocial (padrão 1000)')}
+        {campo('cod_tercs', 'Código de terceiros (4 dígitos)', 'Lotação ATESA, FPAS 515: aguardando a ATESA')}
+        {campo('nat_rubr_remuneracao', 'Natureza da rubrica de remuneração', 'Tabela 03 do eSocial (cadastrada como 3520)')}
       </div>
 
       {erro && <div className="form-erro">{erro}</div>}

@@ -429,17 +429,18 @@ export function montarS1298({ cfg, competencia, id }) {
 // ── Eventos de tabela: S-1000, S-1005, S-1010, S-1020 ─────────────────────────
 
 /**
- * Rubricas da tabela FOL informadas pela ATESA (2026-10-23). Natureza 9201/9203 vieram da planilha;
- * a natureza da remuneração (1010) e as incidências seguem o padrão do eSocial para cooperado e
- * precisam ser confirmadas pela contabilidade (natureza da 1010 é configurável).
+ * Rubricas da tabela FOL da ATESA, conferidas com o cadastro no eSocial (2026-12-14):
+ *   1010 Ato Cooperativo — natureza 3520, INSS 11, FGTS 00 · 3100 Desc. INSS — natureza 9201, INSS 31, FGTS 00 ·
+ *   3500 IRRF — natureza 9203, INSS 00, FGTS 00, IRRF 31. A incidência de IRRF da 1010 (11) e da 3100 (41)
+ *   segue o padrão (base mensal / dedução do INSS), como pedido à ATESA.
  *   codIncCP  11 = base mensal · 31 = desconto do segurado (mensal) · 00 = não é base
  *   codIncIRRF 11 = remuneração mensal · 41 = dedução INSS (mensal) · 31 = retenção IRRF (mensal) · 00 = não é base
  *   codIncFGTS 00 = não é base (cooperado não tem FGTS)
  */
 export function rubricasDaConfiguracao(cfg) {
   return [
-    { codRubr: texto(cfg.rubrica_remuneracao), dscRubr: 'ATO COOPERATIVO', natRubr: texto(cfg.nat_rubr_remuneracao) || '1000', tpRubr: 1, codIncCP: '11', codIncIRRF: '11', codIncFGTS: '00' },
-    { codRubr: texto(cfg.rubrica_inss), dscRubr: 'DESC. INSS - LEI 10.666/03', natRubr: '9201', tpRubr: 2, codIncCP: '31', codIncIRRF: '41', codIncFGTS: '00' },
+    { codRubr: texto(cfg.rubrica_remuneracao), dscRubr: 'ATO COOPERATIVO', natRubr: texto(cfg.nat_rubr_remuneracao) || '3520', tpRubr: 1, codIncCP: '11', codIncIRRF: '11', codIncFGTS: '00' },
+    { codRubr: texto(cfg.rubrica_inss), dscRubr: 'DESC. INSS - LEI 10.666/03 (08/05/2003)', natRubr: '9201', tpRubr: 2, codIncCP: '31', codIncIRRF: '41', codIncFGTS: '00' },
     { codRubr: texto(cfg.rubrica_irrf), dscRubr: 'IRPF', natRubr: '9203', tpRubr: 2, codIncCP: '00', codIncIRRF: '31', codIncFGTS: '00' },
   ].filter((r) => r.codRubr);
 }
