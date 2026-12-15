@@ -19,6 +19,10 @@ async function inicializarColunasReunioes() {
   try {
     await pool.query(`ALTER TABLE reunioes ADD COLUMN feedback TEXT NULL`);
   } catch {}
+  // Término do compromisso (agenda integrada por faixa de horário, 2026-12-15). NULL = início + 60 min
+  try {
+    await pool.query(`ALTER TABLE reunioes ADD COLUMN data_hora_fim DATETIME NULL AFTER data_hora`);
+  } catch {}
   try {
     await pool.query(`UPDATE reunioes SET status = LOWER(TRIM(status)) WHERE LOWER(TRIM(status)) IN (${STATUS_VALIDOS_SQL}) AND status <> LOWER(TRIM(status))`);
     await pool.query(`UPDATE reunioes SET status = 'agendada' WHERE status IS NULL OR status NOT IN (${STATUS_VALIDOS_SQL})`);
@@ -26,11 +30,12 @@ async function inicializarColunasReunioes() {
     console.error('Erro ao normalizar status das reuniões:', e);
   }
 }
-inicializarColunasReunioes().catch(() => {});
+const colunasProntas = inicializarColunasReunioes().catch(() => {});
 
 export async function listarReunioesPorExecutivo(executivoId) {
+  await colunasProntas;
   const [linhas] = await pool.query(
-    `SELECT r.id, r.empresa_id, r.trabalho_id, r.titulo, r.data_hora, r.local_reuniao, r.observacoes, r.feedback,
+    `SELECT r.id, r.empresa_id, r.trabalho_id, r.titulo, r.data_hora, r.data_hora_fim, r.local_reuniao, r.observacoes, r.feedback,
             ${STATUS_NORMALIZADO_SQL} AS status,
             r.agendado_por_id, r.agendado_por_nome, r.criado_em,
             e.nome_empresa, e.supervisor_id, e.supervisor AS supervisor_nome
@@ -44,8 +49,9 @@ export async function listarReunioesPorExecutivo(executivoId) {
 }
 
 export async function listarTodasReunioes() {
+  await colunasProntas;
   const [linhas] = await pool.query(
-    `SELECT r.id, r.empresa_id, r.trabalho_id, r.titulo, r.data_hora, r.local_reuniao, r.observacoes, r.feedback,
+    `SELECT r.id, r.empresa_id, r.trabalho_id, r.titulo, r.data_hora, r.data_hora_fim, r.local_reuniao, r.observacoes, r.feedback,
             ${STATUS_NORMALIZADO_SQL} AS status,
             r.agendado_por_id, r.agendado_por_nome, r.criado_em,
             e.nome_empresa, e.supervisor_id, e.supervisor AS supervisor_nome
@@ -61,8 +67,9 @@ export async function listarTodasReunioes() {
  * e as que ele mesmo agendou. `aPartirDe` (YYYY-MM-DD) limita às próximas.
  */
 export async function listarReunioesPorSupervisor(supervisorId, { aPartirDe } = {}) {
+  await colunasProntas;
   const [linhas] = await pool.query(
-    `SELECT r.id, r.empresa_id, r.trabalho_id, r.titulo, r.data_hora, r.local_reuniao, r.observacoes, r.feedback,
+    `SELECT r.id, r.empresa_id, r.trabalho_id, r.titulo, r.data_hora, r.data_hora_fim, r.local_reuniao, r.observacoes, r.feedback,
             ${STATUS_NORMALIZADO_SQL} AS status,
             r.agendado_por_id, r.agendado_por_nome, r.criado_em,
             e.nome_empresa, e.supervisor_id, e.supervisor AS supervisor_nome
@@ -77,8 +84,9 @@ export async function listarReunioesPorSupervisor(supervisorId, { aPartirDe } = 
 }
 
 export async function listarReunioesPorEmpresa(empresaId) {
+  await colunasProntas;
   const [linhas] = await pool.query(
-    `SELECT r.id, r.empresa_id, r.trabalho_id, r.titulo, r.data_hora, r.local_reuniao, r.observacoes, r.feedback,
+    `SELECT r.id, r.empresa_id, r.trabalho_id, r.titulo, r.data_hora, r.data_hora_fim, r.local_reuniao, r.observacoes, r.feedback,
             ${STATUS_NORMALIZADO_SQL} AS status,
             r.agendado_por_id, r.agendado_por_nome, r.criado_em,
             e.nome_empresa, e.supervisor_id, e.supervisor AS supervisor_nome
@@ -92,6 +100,7 @@ export async function listarReunioesPorEmpresa(empresaId) {
 }
 
 export async function buscarReuniaoPorId(id) {
+  await colunasProntas;
   const [linhas] = await pool.query(
     `SELECT r.*, ${STATUS_NORMALIZADO_SQL} AS status FROM reunioes r WHERE r.id = ?`,
     [id]
@@ -99,24 +108,32 @@ export async function buscarReuniaoPorId(id) {
   return linhas[0] ?? null;
 }
 
-export async function inserirReuniao({ empresaId, trabalhoId, titulo, dataHora, localReuniao, observacoes, agendadoPorId, agendadoPorNome, status }) {
+export async function inserirReuniao({ empresaId, trabalhoId, titulo, dataHora, dataHoraFim, localReuniao, observacoes, agendadoPorId, agendadoPorNome, status }) {
+  await colunasProntas;
   const [resultado] = await pool.query(
-    `INSERT INTO reunioes (empresa_id, trabalho_id, titulo, data_hora, local_reuniao, observacoes, agendado_por_id, agendado_por_nome, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [empresaId, trabalhoId ?? null, titulo, dataHora, localReuniao ?? null, observacoes ?? null, agendadoPorId, agendadoPorNome, normalizarStatusReuniao(status)]
+    `INSERT INTO reunioes (empresa_id, trabalho_id, titulo, data_hora, data_hora_fim, local_reuniao, observacoes, agendado_por_id, agendado_por_nome, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [empresaId, trabalhoId ?? null, titulo, dataHora, dataHoraFim ?? null, localReuniao ?? null, observacoes ?? null, agendadoPorId, agendadoPorNome, normalizarStatusReuniao(status)]
   );
   return resultado.insertId;
 }
 
 export async function atualizarStatusReuniao(id, status) {
+  await colunasProntas;
   await pool.query('UPDATE reunioes SET status = ? WHERE id = ?', [normalizarStatusReuniao(status), id]);
 }
 
 export async function salvarFeedbackReuniao(id, feedback) {
+  await colunasProntas;
   await pool.query('UPDATE reunioes SET feedback = ? WHERE id = ?', [feedback ?? null, id]);
 }
 
-export async function atualizarReuniao(id, { empresaId, titulo, dataHora, localReuniao, observacoes, status }) {
+export async function atualizarReuniao(id, { empresaId, titulo, dataHora, dataHoraFim, localReuniao, observacoes, status }) {
+  await colunasProntas;
+  // Término só muda quando informado (undefined = mantém; null = volta ao padrão de 60 min)
+  if (dataHoraFim !== undefined) {
+    await pool.query('UPDATE reunioes SET data_hora_fim = ? WHERE id = ?', [dataHoraFim, id]);
+  }
   await pool.query(
     `UPDATE reunioes
      SET empresa_id = COALESCE(?, empresa_id),
@@ -131,5 +148,6 @@ export async function atualizarReuniao(id, { empresaId, titulo, dataHora, localR
 }
 
 export async function excluirReuniao(id) {
+  await colunasProntas;
   await pool.query('DELETE FROM reunioes WHERE id = ?', [id]);
 }

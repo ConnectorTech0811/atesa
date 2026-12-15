@@ -62,6 +62,19 @@ function obterFeriados(ano: number): Feriado[] {
   }));
 }
 
+/** Faixa do compromisso: "7am–8am" (sem término gravado, só o início). */
+function faixaHoraGoogle(r: { data_hora: string; data_hora_fim?: string | null }): string {
+  const ini = formatarHoraGoogle(r.data_hora);
+  return r.data_hora_fim ? `${ini}–${formatarHoraGoogle(r.data_hora_fim)}` : ini;
+}
+
+/** "HH:MM" + minutos → "HH:MM" (limitado a 23:59, a agenda não cruza o dia). */
+function somarHora(hhmm: string, minutos: number): string {
+  const [h, m] = hhmm.split(':').map(Number);
+  const t = Math.min(23 * 60 + 59, (h || 0) * 60 + (m || 0) + minutos);
+  return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+}
+
 // Formatação de hora em estilo Google (ex: 3pm, 4:30pm, 10am ou 15:00)
 function formatarHoraGoogle(isoString: string): string {
   if (!isoString) return '';
@@ -461,12 +474,14 @@ const AgendaSupervisao: React.FC = () => {
     if (!podeCriar) return;
     const dataStr = r.data_hora ? r.data_hora.slice(0, 10) : '';
     const horaStr = r.data_hora ? r.data_hora.slice(11, 16) : '09:00';
+    // Compromisso antigo sem término: sugere 1 hora depois do início
+    const fimStr = r.data_hora_fim && r.data_hora_fim.slice(0, 10) === dataStr ? r.data_hora_fim.slice(11, 16) : somarHora(horaStr, 60);
     setForm({
       empresaId: String(r.empresa_id || ''),
       titulo: r.titulo || '',
       data: dataStr,
       horaInicio: horaStr,
-      horaFim: '10:00',
+      horaFim: fimStr,
       localReuniao: r.local_reuniao || 'Google Meet',
       observacoes: r.observacoes || '',
       status: r.status || 'agendada',
@@ -482,7 +497,12 @@ const AgendaSupervisao: React.FC = () => {
       setErroModal('Informe o título, data e horário do evento.');
       return;
     }
+    if (!form.horaFim || form.horaFim <= form.horaInicio) {
+      setErroModal('O horário de término deve ser depois do horário de início.');
+      return;
+    }
     const dataHora = `${form.data}T${form.horaInicio}:00`;
+    const dataHoraFim = `${form.data}T${form.horaFim}:00`;
     setSalvando(true);
     setErroModal('');
     try {
@@ -491,6 +511,7 @@ const AgendaSupervisao: React.FC = () => {
           empresaId: form.empresaId ? Number(form.empresaId) : undefined,
           titulo: form.titulo,
           dataHora,
+          dataHoraFim,
           localReuniao: form.localReuniao,
           observacoes: form.observacoes,
           status: form.status,
@@ -501,6 +522,7 @@ const AgendaSupervisao: React.FC = () => {
           empresaId: Number(form.empresaId || empresas[0]?.id || 1),
           titulo: form.titulo,
           dataHora,
+          dataHoraFim,
           localReuniao: form.localReuniao,
           observacoes: form.observacoes,
         });
@@ -1006,7 +1028,7 @@ const AgendaSupervisao: React.FC = () => {
                             {r.titulo}
                           </div>
                           <div style={{ fontSize: 10, opacity: 0.85 }}>
-                            {formatarHoraGoogle(r.data_hora)} · {r.nome_empresa || 'Sem empresa'}
+                            {faixaHoraGoogle(r)} · {r.nome_empresa || 'Sem empresa'}
                           </div>
                         </div>
                       );
@@ -1080,7 +1102,7 @@ const AgendaSupervisao: React.FC = () => {
                     >
                       <div style={{ fontWeight: 700, fontSize: 13 }}>{r.titulo}</div>
                       <div style={{ fontSize: 12, opacity: 0.9 }}>
-                        {formatarHoraGoogle(r.data_hora)} · Empresa: {r.nome_empresa || 'Geral'} · Local: {r.local_reuniao || 'Online'}
+                        {faixaHoraGoogle(r)} · Empresa: {r.nome_empresa || 'Geral'} · Local: {r.local_reuniao || 'Online'}
                       </div>
                     </div>
                   );
@@ -1140,7 +1162,7 @@ const AgendaSupervisao: React.FC = () => {
                                 <div>
                                   <div style={{ fontWeight: 600, fontSize: 15, color: '#202124' }}>{r.titulo}</div>
                                   <div style={{ fontSize: 12, color: '#5f6368', marginTop: 2 }}>
-                                    🕒 {formatarHoraGoogle(r.data_hora)} · 🏢 {r.nome_empresa || 'Empresa não informada'} · 📍 {r.local_reuniao || 'Google Meet'}
+                                    🕒 {faixaHoraGoogle(r)} · 🏢 {r.nome_empresa || 'Empresa não informada'} · 📍 {r.local_reuniao || 'Google Meet'}
                                   </div>
                                 </div>
                                 <span style={{ fontSize: 12, padding: '4px 10px', borderRadius: 12, background: cor.bg, color: cor.color, fontWeight: 700 }}>
@@ -1331,11 +1353,29 @@ const AgendaSupervisao: React.FC = () => {
                   />
                 </div>
                 <div className="gcal-form-field">
-                  <label>Horário *</label>
+                  <label>Início *</label>
                   <input
                     type="time"
                     value={form.horaInicio}
-                    onChange={(e) => { setErroModal(''); setForm(p => ({ ...p, horaInicio: e.target.value })); }}
+                    onChange={(e) => {
+                      const novo = e.target.value;
+                      setErroModal('');
+                      // Mantém a duração ao mudar o início (o término acompanha)
+                      setForm(p => {
+                        const [hi, mi] = p.horaInicio.split(':').map(Number);
+                        const [hf, mf] = p.horaFim.split(':').map(Number);
+                        const duracao = (hf * 60 + mf) - (hi * 60 + mi);
+                        return { ...p, horaInicio: novo, horaFim: novo && duracao > 0 ? somarHora(novo, duracao) : p.horaFim };
+                      });
+                    }}
+                  />
+                </div>
+                <div className="gcal-form-field">
+                  <label>Término *</label>
+                  <input
+                    type="time"
+                    value={form.horaFim}
+                    onChange={(e) => { setErroModal(''); setForm(p => ({ ...p, horaFim: e.target.value })); }}
                   />
                 </div>
               </div>
@@ -1348,9 +1388,10 @@ const AgendaSupervisao: React.FC = () => {
 
               {ocupadosExternos.length > 0 && (
                 <div style={{ background: '#fef7e0', color: '#8a5300', padding: '10px 12px', fontSize: 12.5, borderRadius: 6, border: '1px solid #feefc3', margin: '4px 0 12px' }}>
-                  <strong>Você já está ocupado neste dia em outra cooperativa do grupo:</strong>{' '}
+                  <strong>Você já está ocupado neste dia em outro horário:</strong>{' '}
                   {ocupadosExternos.map((o) => {
                     const ini = String(o.inicio).slice(11, 16);
+                    if (o.fim) return `${ini}–${String(o.fim).slice(11, 16)}`;
                     const [h, m] = ini.split(':').map(Number);
                     const fimMin = h * 60 + m + (o.duracao_minutos || 60);
                     const fim = `${String(Math.floor(fimMin / 60) % 24).padStart(2, '0')}:${String(fimMin % 60).padStart(2, '0')}`;

@@ -11,7 +11,18 @@ import {
   listarTodasReunioes,
   salvarFeedbackReuniao,
 } from '../repositories/reunioesRepository.js';
-import { verificarConflitoAgenda, listarOcupadosOutrasCooperativas } from '../repositories/agendaIntegradaRepository.js';
+import { verificarConflitoAgenda, listarOcupadosOutrasCooperativas, normalizarDataHora } from '../repositories/agendaIntegradaRepository.js';
+
+/** Término informado: null se vazio; erro se inválido ou não for depois do início. */
+function lerTermino(dataHora, dataHoraFim) {
+  if (dataHoraFim === undefined) return { valor: undefined };
+  if (dataHoraFim === null || dataHoraFim === '') return { valor: null };
+  const fim = normalizarDataHora(dataHoraFim);
+  const inicio = normalizarDataHora(dataHora);
+  if (!fim) return { erro: 'Horário de término inválido.' };
+  if (inicio && fim <= inicio) return { erro: 'O horário de término deve ser depois do horário de início.' };
+  return { valor: fim };
+}
 import { obterUsuarioAutenticado, obterTipo } from '../../../shared/src/auth.js';
 import { exigirPermissao, temPermissao } from '../../../shared/src/permissoes.js';
 
@@ -100,6 +111,9 @@ router.post('/reunioes', podeCriarReuniao, async (req, res) => {
   if (!empresaId || !titulo || !dataHora) {
     return res.status(400).json({ erro: 'Informe a empresa, título e data/hora.' });
   }
+  const termino = lerTermino(dataHora, req.body?.dataHoraFim);
+  if (termino.erro) return res.status(400).json({ erro: termino.erro });
+  const dataHoraFim = termino.valor ?? null;
   if (status && !STATUS_VALIDOS.includes(status)) {
     return res.status(400).json({ erro: 'Status inválido.' });
   }
@@ -107,11 +121,11 @@ router.post('/reunioes', podeCriarReuniao, async (req, res) => {
   try {
     // Agenda integrada: bloqueia horário já ocupado (nesta ou em outra cooperativa)
     if (status !== 'cancelada') {
-      const conflito = await verificarConflitoAgenda({ dataHora, empresaId, agendadoPorId: usuario.id });
+      const conflito = await verificarConflitoAgenda({ dataHora, dataHoraFim, empresaId, agendadoPorId: usuario.id });
       if (conflito) return res.status(409).json({ erro: conflito.mensagem, conflito: true });
     }
     const id = await inserirReuniao({
-      empresaId, trabalhoId, titulo, dataHora, localReuniao, observacoes, status,
+      empresaId, trabalhoId, titulo, dataHora, dataHoraFim, localReuniao, observacoes, status,
       agendadoPorId: usuario.id, agendadoPorNome: usuario.nome,
     });
     res.status(201).json({ id });
@@ -129,18 +143,25 @@ router.put('/reunioes/:id', exigirPermissao('agenda.criar', 'agenda.status'), as
   try {
     const reuniao = await buscarReuniaoPorId(req.params.id);
     if (!reuniao) return res.status(404).json({ erro: 'Reunião não encontrada.' });
-    // Agenda integrada: ao remarcar (ou trocar o cliente), o novo horário não pode conflitar
+    const inicioFinal = dataHora ?? reuniao.data_hora;
+    const termino = lerTermino(inicioFinal, req.body?.dataHoraFim);
+    if (termino.erro) return res.status(400).json({ erro: termino.erro });
+    // Remarcou o início sem informar o término: volta à duração padrão (o término antigo pode ficar antes do início)
+    const dataHoraFim = termino.valor !== undefined ? termino.valor : (dataHora ? null : undefined);
+    const fimFinal = dataHoraFim !== undefined ? dataHoraFim : reuniao.data_hora_fim;
+    // Agenda integrada: ao remarcar (ou trocar o cliente), a nova faixa de horário não pode conflitar
     const statusFinal = status ?? reuniao.status;
-    if ((dataHora || empresaId) && !['cancelada', 'realizada'].includes(statusFinal)) {
+    if ((dataHora || empresaId || dataHoraFim !== undefined) && !['cancelada', 'realizada'].includes(statusFinal)) {
       const conflito = await verificarConflitoAgenda({
-        dataHora: dataHora ?? reuniao.data_hora,
+        dataHora: inicioFinal,
+        dataHoraFim: fimFinal,
         empresaId: empresaId ?? reuniao.empresa_id,
         agendadoPorId: reuniao.agendado_por_id,
         ignorarReuniaoId: reuniao.id,
       });
       if (conflito) return res.status(409).json({ erro: conflito.mensagem, conflito: true });
     }
-    await atualizarReuniao(req.params.id, { empresaId, titulo, dataHora, localReuniao, observacoes, status });
+    await atualizarReuniao(req.params.id, { empresaId, titulo, dataHora, dataHoraFim, localReuniao, observacoes, status });
     res.json({ ok: true });
   } catch (erro) {
     console.error(erro);
@@ -164,6 +185,7 @@ router.patch('/reunioes/:id', podeAlterarStatus, async (req, res) => {
     if (status && !livres.includes(status) && livres.includes(reuniao.status)) {
       const conflito = await verificarConflitoAgenda({
         dataHora: reuniao.data_hora,
+        dataHoraFim: reuniao.data_hora_fim,
         empresaId: reuniao.empresa_id,
         agendadoPorId: reuniao.agendado_por_id,
         ignorarReuniaoId: reuniao.id,

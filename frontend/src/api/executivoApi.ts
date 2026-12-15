@@ -201,6 +201,8 @@ export interface Reuniao {
   trabalho_id: number | null;
   titulo: string;
   data_hora: string;
+  /** Término do compromisso (null = antigo, ocupa 1 hora a partir do início) */
+  data_hora_fim?: string | null;
   local_reuniao: string | null;
   observacoes: string | null;
   feedback: string | null;
@@ -297,6 +299,8 @@ export function agendarReuniao(dados: {
   trabalhoId?: number;
   titulo: string;
   dataHora: string;
+  /** Término (AAAA-MM-DDTHH:MM:SS); sem ele o compromisso ocupa 1 hora */
+  dataHoraFim?: string;
   localReuniao?: string;
   observacoes?: string;
   status?: StatusReuniao;
@@ -317,6 +321,7 @@ export function atualizarReuniao(id: number, dados: {
   empresaId?: number;
   titulo?: string;
   dataHora?: string;
+  dataHoraFim?: string | null;
   localReuniao?: string;
   observacoes?: string;
   status?: StatusReuniao;
@@ -327,6 +332,7 @@ export function atualizarReuniao(id: number, dados: {
 /** Agenda integrada: horários em que o usuário já está ocupado nas outras cooperativas do grupo (sem detalhes). */
 export interface HorarioOcupadoExterno {
   inicio: string;
+  fim?: string;
   duracao_minutos: number;
 }
 
