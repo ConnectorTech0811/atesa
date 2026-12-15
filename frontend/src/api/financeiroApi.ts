@@ -540,3 +540,12 @@ export interface Relatorio {
 export const listarRelatoriosDisponiveis = () => apiGet<{ tipo: string; titulo: string }[]>(`${FIN}/relatorios`);
 export const obterOpcoesRelatorios = () => apiGet<{ empresas: { id: number; nome_empresa: string }[]; categorias: { id: number; nome: string }[] }>(`${FIN}/relatorios-opcoes`);
 export const gerarRelatorio = (tipo: string, filtros: Record<string, unknown>) => apiGet<Relatorio>(`${FIN}/relatorios/${tipo}${q(filtros)}`);
+
+/** Situação de cada mês no caminho até o arquivo do banco (2026-12-15). */
+export type EtapaCompetencia = 'gerar_arquivo' | 'resolver_pendencias' | 'montar_fila' | 'gerar_lancamentos' | 'aguardando_banco' | 'concluido';
+export interface ResumoCompetencia {
+  competencia: string; etapa: EtapaCompetencia; rotulo: string;
+  remuneracoes: number; lancamentos: number; creditos_pendentes: number; valor_creditos_pendentes: number;
+  pagamentos: Record<'em_preparacao' | 'retido' | 'rejeitado' | 'liberado' | 'em_lote' | 'pago', number>; valor_liberado: number;
+}
+export const resumoCompetenciasPagamento = () => apiGet<ResumoCompetencia[]>(`${FIN}/pagamentos/competencias`);

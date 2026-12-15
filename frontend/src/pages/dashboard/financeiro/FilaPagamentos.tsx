@@ -7,6 +7,7 @@ import {
   cancelarLotePagamento, cancelarPagamentoCooperado, confirmarPagamentoCooperado, confirmarPagamentosCooperados, criarLotePagamento, desfazerLiberacao, liberarPagamentoCooperado,
   listarFilaPagamentos, listarLotesPagamento, marcarLoteEnviado, montarFilaPagamentos, obterLotePagamento, obterPagamentoCooperado, registrarOcorrenciaLote,
   salvarDadosBancariosCooperado, solicitarDadosBancarios, importarRetornoPagamentos, obterContaPagadora, salvarContaPagadora, ResultadoRetornoPagamentos, BancoRemessa,
+  ResumoCompetencia, EtapaCompetencia, resumoCompetenciasPagamento,
 } from '../../../api/financeiroApi';
 import ModalFormulario, { ValoresFormulario } from './ModalFormulario';
 import { camposBancarios, mascaraDocumento, soDigitos, validarDocumento } from './camposBancarios';
@@ -32,6 +33,20 @@ const CAMINHO_PENDENCIA: Record<string, { como: string; aba?: [string, string] }
   situacao_cadastral: { como: 'A situação do cooperado é regularizada pelo setor de Benefícios, na ficha do cooperado.' },
   sem_processo_vinculado: { como: 'O setor de Faturamento precisa aprovar o processo da competência com este cooperado. Depois clique em "Atualizar pendências".' },
   recebimento_nao_confirmado: { como: 'Registre o recebimento da cobrança do cliente em Cobranças / Recebimentos. Depois clique em "Atualizar pendências".', aba: ['cobrancas', 'Ir para Cobranças'] },
+};
+/** Cor e próximo passo de cada etapa do mês no caminho até o arquivo do banco (2026-12-15). */
+const ETAPA_MES: Record<EtapaCompetencia, { cor: string; fundo: string; borda: string; passo: string; aba?: [string, string] }> = {
+  gerar_arquivo: { cor: '#166534', fundo: '#f0fdf4', borda: '#86efac', passo: 'Marque os liberados abaixo e clique em "Gerar lote de pagamento".' },
+  resolver_pendencias: { cor: '#92400e', fundo: '#fffbeb', borda: '#fcd34d', passo: 'Resolva as pendências de cada cooperado na fila e clique em Liberar.' },
+  montar_fila: { cor: '#1d4ed8', fundo: '#eff6ff', borda: '#93c5fd', passo: 'Clique em "Montar fila" para trazer os créditos lançados.' },
+  gerar_lancamentos: { cor: '#6d28d9', fundo: '#f5f3ff', borda: '#c4b5fd', passo: 'Em Lançamentos de cooperados, abra a prévia deste mês e confirme os lançamentos.', aba: ['lancamentos', 'Ir para Lançamentos'] },
+  aguardando_banco: { cor: '#475569', fundo: '#f8fafc', borda: '#cbd5e1', passo: 'O arquivo já foi gerado. Importe o retorno do banco ou confirme cada item como pago.' },
+  concluido: { cor: '#475569', fundo: '#f8fafc', borda: '#e2e8f0', passo: 'Todos os pagamentos do mês já foram confirmados.' },
+};
+const nomeMes = (c: string) => {
+  const [a, m] = c.split('-').map(Number);
+  const t = new Date(a, m - 1, 1).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }).replace('.', '').replace(' de ', '/');
+  return t.charAt(0).toUpperCase() + t.slice(1);
 };
 const moeda = (v: string | number | null) => (v === null ? '—' : formatarMoeda(Number(v)));
 const Badge: React.FC<{ s: string }> = ({ s }) => <span className={`badge-status ${SITUACAO[s]?.[1] ?? 'badge-inativo'}`}><span className="badge-status-dot" />{SITUACAO[s]?.[0] ?? s}</span>;
@@ -61,12 +76,19 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
     } catch { setContasBancos([]); }
   };
   useEffect(() => { carregarContas(); }, []);
+  // Meses com algo a fazer até o arquivo do banco (2026-12-15): evita trocar de mês às cegas
+  const [meses, setMeses] = useState<ResumoCompetencia[] | null>(null);
+  const carregarMeses = async () => {
+    try { setMeses(await resumoCompetenciasPagamento()); } catch { setMeses(null); }
+  };
+  useEffect(() => { carregarMeses(); }, []);
 
   const carregar = async () => {
     try {
       const [f, l] = await Promise.all([listarFilaPagamentos({ competencia }), listarLotesPagamento()]);
       setTodos(f);
       setLotes(l);
+      carregarMeses();
       setMarcados(new Set());
       if (detalhe) setDetalhe(await obterPagamentoCooperado(detalhe.pagamento.id).catch(() => null));
       if (loteAberto) setLoteAberto(await obterLotePagamento(loteAberto.lote.id).catch(() => null));
@@ -237,6 +259,55 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
             <button type="button" className="btn-secondary-filter" disabled={ocupado} onClick={() => executar(() => atualizarPendenciasFila(competencia), 'Pendências atualizadas.')}>↻ Atualizar pendências</button>
           </div>
         </div>
+        {meses !== null && (
+          <div style={{ padding: '12px 24px', borderTop: '1px solid #f1f5f9' }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 8 }}>
+              Meses com movimento <span style={{ fontWeight: 400, color: '#64748b' }}>· clique para abrir o mês</span>
+            </div>
+            {meses.length === 0 ? (
+              <div style={{ fontSize: 13, color: '#92400e', background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: '8px 12px' }}>
+                Nenhum mês tem pagamentos a gerar. O caminho começa pela remuneração do mês: importe a remuneração em Benefícios → eSocial,
+                depois confirme os lançamentos em Lançamentos de cooperados e volte aqui para montar a fila.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {meses.map((m) => {
+                  const e = ETAPA_MES[m.etapa];
+                  const ativo = m.competencia === competencia;
+                  const detalhe = m.etapa === 'gerar_arquivo' ? `${m.pagamentos.liberado} liberado(s) · ${moeda(m.valor_liberado)}`
+                    : m.etapa === 'resolver_pendencias' ? `${m.pagamentos.em_preparacao + m.pagamentos.retido + m.pagamentos.rejeitado} na fila`
+                      : m.etapa === 'montar_fila' ? `${m.creditos_pendentes} cooperado(s) · ${moeda(m.valor_creditos_pendentes)}`
+                        : m.etapa === 'gerar_lancamentos' ? `${m.remuneracoes} remuneração(ões)`
+                          : m.etapa === 'aguardando_banco' ? `${m.pagamentos.em_lote} em lote` : `${m.pagamentos.pago} pago(s)`;
+                  return (
+                    <button key={m.competencia} type="button" title={e.passo} onClick={() => setCompetencia(m.competencia)}
+                      style={{ textAlign: 'left', cursor: 'pointer', borderRadius: 8, padding: '6px 10px', background: e.fundo, color: e.cor,
+                        border: `${ativo ? 2 : 1}px solid ${ativo ? e.cor : e.borda}`, fontSize: 12, lineHeight: 1.35 }}>
+                      <strong style={{ fontSize: 13 }}>{nomeMes(m.competencia)}</strong><br />{m.rotulo}<br /><span style={{ opacity: 0.85 }}>{detalhe}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {(() => {
+              const atual = meses.find((m) => m.competencia === competencia);
+              if (!atual) {
+                return meses.length > 0 && (
+                  <div style={{ marginTop: 8, fontSize: 13, color: '#64748b' }}>
+                    {nomeMes(competencia)} não tem remuneração importada, lançamentos nem pagamentos. Escolha um dos meses acima.
+                  </div>
+                );
+              }
+              const e = ETAPA_MES[atual.etapa];
+              return (
+                <div style={{ marginTop: 8, fontSize: 13, color: e.cor }}>
+                  <strong>{nomeMes(atual.competencia)}:</strong> {e.passo}
+                  {e.aba && abasVisiveis.includes(e.aba[0]) && <> <button type="button" className="btn-action-view" onClick={() => onIrPara(e.aba![0])}>{e.aba[1]}</button></>}
+                </div>
+              );
+            })()}
+          </div>
+        )}
         {todos.length > 0 && (
           <div style={{ padding: '10px 24px', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className={situacao === '' ? 'btn-primary-filter' : 'btn-secondary-filter'} onClick={() => setSituacao('')}>Todos ({todos.length})</button>
@@ -284,7 +355,7 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
           <table className="monitoramento-table" style={{ fontSize: 12 }}>
             <thead><tr><th /><th>Pagamento</th><th>Cooperado</th><th>Dados bancários</th><th style={{ textAlign: 'right' }}>Créditos</th><th style={{ textAlign: 'right' }}>Descontos</th><th style={{ textAlign: 'right' }}>Líquido</th><th>Situação / pendências</th><th /></tr></thead>
             <tbody>
-              {fila.length === 0 ? <tr><td colSpan={9} style={{ textAlign: 'center', padding: 24, color: '#94a3b8' }}>Nenhum pagamento nesta competência. Gere os lançamentos e monte a fila.</td></tr>
+              {fila.length === 0 ? <tr><td colSpan={9} style={{ textAlign: 'center', padding: 24, color: '#94a3b8' }}>Nenhum pagamento nesta competência. Veja acima, em "Meses com movimento", quais meses têm o que gerar.</td></tr>
                 : fila.map((p) => (
                   <tr key={p.id} style={{ background: detalhe?.pagamento.id === p.id ? '#f0fdf4' : undefined }}>
                     <td>{p.situacao === 'liberado' && <input type="checkbox" checked={marcados.has(p.id)} onChange={() => { const s = new Set(marcados); if (s.has(p.id)) s.delete(p.id); else s.add(p.id); setMarcados(s); }} />}</td>

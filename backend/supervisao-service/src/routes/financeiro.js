@@ -18,7 +18,7 @@ import {
   previaLancamentos, confirmarLancamentos, criarLancamentoManual, listarLancamentos, cancelarLancamento, estornarLancamento, adiarCompensacao,
   listarBloqueios, bloquearPagamentos, encerrarBloqueio, registrarAdiantamento, extratoCooperado, listarCooperadosParaLancamento,
   montarFila, atualizarPendenciasFila, listarFila, obterPagamento, liberarPagamento, desfazerLiberacao, cancelarPagamento, confirmarPagamento, confirmarPagamentos,
-  salvarDadosBancariosCooperado, solicitarDadosBancarios,
+  salvarDadosBancariosCooperado, solicitarDadosBancarios, resumoCompetencias,
 } from '../repositories/pagamentosCooperadosRepository.js';
 import { RELATORIOS, gerarRelatorio } from '../repositories/relatoriosFinanceirosRepository.js';
 import {
@@ -170,6 +170,7 @@ router.post(p3('/financeiro/bloqueios'), exigirLancamentos, responder((req) => b
 router.post(p3('/financeiro/bloqueios/:id/encerrar'), exigirLancamentos, responder((req) => encerrarBloqueio(req.params.id, req.body ?? {}, u(req)), 'Erro ao encerrar bloqueio.'));
 
 // ── Fila de pagamentos e lotes ──────────────────────────────────────────────
+router.get(p3('/financeiro/pagamentos/competencias'), exigirPagamentos, responder(() => resumoCompetencias(), 'Erro ao carregar o resumo dos meses.'));
 router.post(p3('/financeiro/pagamentos/montar'), exigirPagamentos, responder((req) => montarFila(req.body?.competencia, u(req)), 'Erro ao montar a fila.'));
 router.post(p3('/financeiro/pagamentos/atualizar-pendencias'), exigirPagamentos, responder((req) => atualizarPendenciasFila(req.body?.competencia, u(req)), 'Erro ao atualizar pendências.'));
 router.post(p3('/financeiro/pagamentos/confirmar'), exigirPagamentos, responder((req) => confirmarPagamentos(req.body ?? {}, u(req)), 'Erro ao confirmar pagamentos.'));

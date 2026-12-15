@@ -485,6 +485,72 @@ export async function montarFila(competencia, usuario) {
   });
 }
 
+/**
+ * Situação de cada competência no caminho até o arquivo do banco (2026-12-15): remuneração importada
+ * (eSocial) → lançamentos → fila → liberados → lote. A tela mostra quais meses têm o que gerar,
+ * para não precisar trocar de mês às cegas. Só leitura.
+ */
+export async function resumoCompetencias() {
+  await garantirEstruturaPagamentos();
+  const mapa = new Map();
+  const item = (c) => {
+    if (!mapa.has(c)) {
+      mapa.set(c, {
+        competencia: c, remuneracoes: 0, lancamentos: 0, creditos_pendentes: 0, valor_creditos_pendentes: 0,
+        pagamentos: { em_preparacao: 0, retido: 0, rejeitado: 0, liberado: 0, em_lote: 0, pago: 0 }, valor_liberado: 0,
+      });
+    }
+    return mapa.get(c);
+  };
+  try {
+    const [rem] = await pool.query(`SELECT competencia, COUNT(*) AS n FROM esocial_remuneracoes GROUP BY competencia`);
+    for (const r of rem) item(r.competencia).remuneracoes = Number(r.n);
+  } catch (err) {
+    if (err?.code !== 'ER_NO_SUCH_TABLE') throw err; // eSocial ainda não usado nesta instância
+  }
+  const [lanc] = await pool.query(
+    `SELECT competencia, COUNT(*) AS n,
+            COUNT(DISTINCT CASE WHEN situacao = 'pendente' AND tipo = 'credito' AND categoria <> 'adiantamento' THEN candidato_id END) AS creditos,
+            SUM(CASE WHEN situacao = 'pendente' AND tipo = 'credito' AND categoria <> 'adiantamento' THEN valor ELSE 0 END) AS valor_creditos
+       FROM cooperado_lancamentos WHERE situacao <> 'cancelado' GROUP BY competencia`
+  );
+  for (const l of lanc) {
+    const i = item(l.competencia);
+    i.lancamentos = Number(l.n);
+    i.creditos_pendentes = Number(l.creditos);
+    i.valor_creditos_pendentes = r2(Number(l.valor_creditos || 0));
+  }
+  const [pags] = await pool.query(
+    `SELECT competencia, situacao, COUNT(*) AS n, SUM(valor_liquido) AS total FROM cooperado_pagamentos
+      WHERE situacao <> 'cancelado' GROUP BY competencia, situacao`
+  );
+  for (const p of pags) {
+    const i = item(p.competencia);
+    i.pagamentos[p.situacao] = Number(p.n);
+    if (p.situacao === 'liberado') i.valor_liberado = r2(Number(p.total || 0));
+  }
+  const ETAPAS = {
+    gerar_arquivo: 'Pronto para gerar o arquivo do banco',
+    resolver_pendencias: 'Na fila: resolva as pendências e libere',
+    montar_fila: 'Lançamentos prontos: clique em Montar fila',
+    gerar_lancamentos: 'Remuneração importada: gere os lançamentos',
+    aguardando_banco: 'Em lote: aguardando o banco',
+    concluido: 'Pago',
+    sem_movimento: 'Sem movimento',
+  };
+  const lista = [...mapa.values()].map((i) => {
+    const p = i.pagamentos;
+    const etapa = p.liberado > 0 ? 'gerar_arquivo'
+      : p.em_preparacao + p.retido + p.rejeitado > 0 ? 'resolver_pendencias'
+        : i.creditos_pendentes > 0 ? 'montar_fila'
+          : i.remuneracoes > 0 && i.lancamentos === 0 ? 'gerar_lancamentos'
+            : p.em_lote > 0 ? 'aguardando_banco'
+              : p.pago > 0 ? 'concluido' : 'sem_movimento';
+    return { ...i, etapa, rotulo: ETAPAS[etapa] };
+  });
+  return lista.filter((i) => i.etapa !== 'sem_movimento').sort((a, b) => b.competencia.localeCompare(a.competencia)).slice(0, 36);
+}
+
 /** Atualiza pendências (ex.: o recebimento do cliente foi confirmado depois da montagem). */
 export async function atualizarPendenciasFila(competencia, usuario) {
   await garantirEstruturaPagamentos();
