@@ -9,8 +9,10 @@ import {
   forcarTrocaSenha,
   listarExecutivosPorRegiao,
   listarUsuarios,
+  salvarApontamentoInterno,
 } from '../repositories/usuariosRepository.js';
 import { validarCpf } from '../utils/validarCpf.js';
+import { validarHorarioCadastro } from '../../../shared/src/horarioInterno.js';
 import { exigirPermissao, temPermissao } from '../../../shared/src/permissoes.js';
 
 const TIPOS_VALIDOS = [
@@ -30,6 +32,30 @@ const TIPOS_VALIDOS = [
 ];
 
 const router = Router();
+
+/**
+ * Apontamento interno (2026-12-17): liberação do menu Apontamento, horário de trabalho e gestor da área.
+ * `dados` = { habilitado, entrada, saida_almoco, retorno_almoco, saida, gestorId }. Sem liberação, os
+ * horários podem ficar em branco; com liberação, os 4 horários (inclusive o almoço) são obrigatórios.
+ * Retorna { erro } ou { valor } pronto para salvarApontamentoInterno.
+ */
+async function validarApontamentoInterno(dados, usuarioId) {
+  const habilitado = Boolean(dados.habilitado);
+  const vazio = !['entrada', 'saida_almoco', 'retorno_almoco', 'saida'].some((k) => String(dados[k] ?? '').trim());
+  let horario = { entrada: null, saida_almoco: null, retorno_almoco: null, saida: null };
+  if (habilitado || !vazio) {
+    const v = validarHorarioCadastro(dados);
+    if (!v.ok) return { erro: `Apontamento: ${v.erro}` };
+    horario = v.horario;
+  }
+  const gestorId = dados.gestorId ? Number(dados.gestorId) : null;
+  if (gestorId) {
+    if (usuarioId && gestorId === Number(usuarioId)) return { erro: 'O gestor da área não pode ser o próprio usuário.' };
+    const gestor = await buscarUsuarioPorId(gestorId).catch(() => null);
+    if (!gestor || !gestor.ativo) return { erro: 'Gestor da área não encontrado ou inativo.' };
+  }
+  return { valor: { habilitado, horario, gestorId } };
+}
 
 router.get('/usuarios', async (_req, res) => {
   try {
@@ -57,7 +83,7 @@ router.get('/usuarios/executivos', async (req, res) => {
 });
 
 router.post('/usuarios', exigirPermissao('usuarios.criar'), async (req, res) => {
-  const { nome, email, cpf, telefone, senha, tipoUsuario, ehExecutivo, regiaoId } = req.body ?? {};
+  const { nome, email, cpf, telefone, senha, tipoUsuario, ehExecutivo, regiaoId, apontamentoInterno } = req.body ?? {};
   // Só Administrador cria Administrador
   if (tipoUsuario === 'administrador' && req.headers['x-usuario-tipo'] !== 'administrador') {
     return res.status(403).json({ erro: 'Somente um Administrador pode cadastrar outro Administrador.' });
@@ -88,6 +114,13 @@ router.post('/usuarios', exigirPermissao('usuarios.criar'), async (req, res) => 
     return res.status(400).json({ erro: 'CPF inválido.' });
   }
 
+  let apontamento = null;
+  if (apontamentoInterno) {
+    const r = await validarApontamentoInterno(apontamentoInterno, null);
+    if (r.erro) return res.status(400).json({ erro: r.erro });
+    apontamento = r.valor;
+  }
+
   const emailExistente = await buscarUsuarioPorEmail(email).catch(() => null);
   if (emailExistente) {
     return res.status(409).json({ erro: 'Já existe um usuário cadastrado com este e-mail.' });
@@ -105,6 +138,7 @@ router.post('/usuarios', exigirPermissao('usuarios.criar'), async (req, res) => 
       ehExecutivo: (tipoUsuario === 'consultor' || tipoUsuario === 'executivo_contas') ? Boolean(ehExecutivo) : false,
       regiaoId,
     });
+    if (apontamento) await salvarApontamentoInterno(id, apontamento);
     res.status(201).json({ id });
   } catch (erro) {
     if (erro.code === 'ER_DUP_ENTRY') {
@@ -120,7 +154,7 @@ router.post('/usuarios', exigirPermissao('usuarios.criar'), async (req, res) => 
 
 router.put('/usuarios/:id', exigirPermissao('usuarios.editar'), async (req, res) => {
   const id = Number(req.params.id);
-  const { nome, email, telefone, tipoUsuario, ehExecutivo, regiaoId, ativo } = req.body ?? {};
+  const { nome, email, telefone, tipoUsuario, ehExecutivo, regiaoId, ativo, apontamentoInterno } = req.body ?? {};
   const solicitanteAdmin = req.headers['x-usuario-tipo'] === 'administrador';
 
   if (!nome || !email || !tipoUsuario || regiaoId === undefined || ativo === undefined) {
@@ -155,9 +189,17 @@ router.put('/usuarios/:id', exigirPermissao('usuarios.editar'), async (req, res)
     return res.status(403).json({ erro: 'Seu usuário não tem permissão para inativar ou reativar usuários.' });
   }
 
+  let apontamento = null;
+  if (apontamentoInterno) {
+    const r = await validarApontamentoInterno(apontamentoInterno, id);
+    if (r.erro) return res.status(400).json({ erro: r.erro });
+    apontamento = r.valor;
+  }
+
   try {
     const deveSerExecutivo = tipoUsuario === 'consultor' || tipoUsuario === 'executivo_contas' ? Boolean(ehExecutivo) : false;
     await atualizarUsuario(id, { nome, email, telefone, tipoUsuario, ehExecutivo: deveSerExecutivo, regiaoId, ativo });
+    if (apontamento) await salvarApontamentoInterno(id, apontamento);
     res.json({ ok: true });
   } catch (erro) {
     if (erro.code === 'ER_DUP_ENTRY') {

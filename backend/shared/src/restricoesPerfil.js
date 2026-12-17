@@ -7,10 +7,13 @@
  * além das próprias permissões efetivas e da troca da própria senha.
  */
 const ESCALAS = /^\/api\/(?:supervisao\/|monitoramento\/)?escalas(?:\/|$)/;
+// Apontamento interno (2026-12-17): a escalista que for cooperada interna também marca o ponto
+const APONTAMENTO_INTERNO = /^\/api\/(?:supervisao\/|monitoramento\/)?apontamento-interno(?:\/|$)/;
 
 export const PERFIS_RESTRITOS = {
   escalista: [
     (metodo, caminho) => ESCALAS.test(caminho),
+    (metodo, caminho) => APONTAMENTO_INTERNO.test(caminho),
     (metodo, caminho, usuarioId) => metodo === 'GET' && caminho === `/api/usuarios/${usuarioId}/permissoes-efetivas`,
     (metodo, caminho, usuarioId) => metodo === 'PATCH' && caminho === `/api/usuarios/${usuarioId}/senha`,
   ],

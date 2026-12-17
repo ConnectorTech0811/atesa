@@ -4,6 +4,7 @@ import { obterTipo, obterUsuarioAutenticado } from '../../../shared/src/auth.js'
 import { podeAcessarItemMonitoramento, exigirAcesso } from './acesso.js';
 import financeiroRoutes from './financeiro.js';
 import juridicoRoutes from './juridico.js';
+import apontamentoInternoRoutes from './apontamentoInterno.js';
 import {
   listarFechamentos,
   historicoFechamento,
@@ -955,6 +956,9 @@ router.use(financeiroRoutes);
 
 // ── Jurídico: processos, prazos, contratos, ocorrências e dossiê (routes/juridico.js) ─
 router.use(juridicoRoutes);
+
+// ── Apontamento interno: marcação pelo computador dos cooperados da sede (routes/apontamentoInterno.js) ─
+router.use(apontamentoInternoRoutes);
 
 // ── Solicitações de abertura / reabertura de vagas ───────────────────────────
 // Consulta e registro do pedido do cliente: quem trabalha na Supervisão (apontamentos ou cooperados).

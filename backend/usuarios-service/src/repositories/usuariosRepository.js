@@ -1,8 +1,10 @@
 import { pool } from '../config/database.js';
 
 export async function listarUsuarios() {
+  await colunasProntas;
   const [linhas] = await pool.query(`
-    SELECT id, nome, email, cpf, telefone, tipo_usuario, eh_executivo, regiao_id, ativo, trocar_senha, criado_em
+    SELECT id, nome, email, cpf, telefone, tipo_usuario, eh_executivo, regiao_id, ativo, trocar_senha, criado_em,
+           apontamento_interno, horario_entrada, horario_saida_almoco, horario_retorno_almoco, horario_saida, gestor_apontamento_id
     FROM usuarios
     ORDER BY nome ASC
   `);
@@ -59,6 +61,20 @@ export async function atualizarUsuario(id, { nome, email, telefone, tipoUsuario,
   );
 }
 
+/**
+ * Apontamento interno (2026-12-17): liberação do menu Apontamento, horário de trabalho e gestor da área.
+ * `dados` já validado (horários 'HH:MM' ou null).
+ */
+export async function salvarApontamentoInterno(id, { habilitado, horario, gestorId }) {
+  await colunasProntas;
+  await pool.query(
+    `UPDATE usuarios SET apontamento_interno = ?, horario_entrada = ?, horario_saida_almoco = ?,
+       horario_retorno_almoco = ?, horario_saida = ?, gestor_apontamento_id = ?, atualizado_em = NOW()
+     WHERE id = ?`,
+    [habilitado ? 1 : 0, horario.entrada, horario.saida_almoco, horario.retorno_almoco, horario.saida, gestorId ?? null, id]
+  );
+}
+
 export async function forcarTrocaSenha(id) {
   await pool.query(
     'UPDATE usuarios SET trocar_senha = 1, atualizado_em = NOW() WHERE id = ?',
@@ -73,8 +89,19 @@ async function inicializarColunasReset() {
   try {
     await pool.query(`ALTER TABLE usuarios MODIFY COLUMN tipo_usuario ENUM('administrador', 'consultor', 'executivo_contas', 'parametro', 'ra', 'beneficios', 'supervisao', 'supervisao_adm', 'faturamento', 'financeiro', 'suporte', 'juridico', 'enfermeira', 'enfermeiro', 'escalista') NOT NULL`);
   } catch {}
+  // Apontamento interno (2026-12-17); o supervisao-service cria as mesmas colunas se chegar primeiro
+  for (const coluna of [
+    'apontamento_interno TINYINT(1) NOT NULL DEFAULT 0',
+    'horario_entrada TIME NULL',
+    'horario_saida_almoco TIME NULL',
+    'horario_retorno_almoco TIME NULL',
+    'horario_saida TIME NULL',
+    'gestor_apontamento_id INT NULL',
+  ]) {
+    try { await pool.query(`ALTER TABLE usuarios ADD COLUMN ${coluna}`); } catch {}
+  }
 }
-inicializarColunasReset().catch(() => {});
+const colunasProntas = inicializarColunasReset().catch(() => {});
 
 export async function salvarTokenRecuperacao(id, token, expiraEm) {
   await pool.query(

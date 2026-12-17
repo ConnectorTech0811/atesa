@@ -6,6 +6,9 @@ import {
   TIPOS_USUARIO,
   TipoUsuario,
   Usuario,
+  ApontamentoInternoUsuario,
+  APONTAMENTO_INTERNO_VAZIO,
+  apontamentoInternoDe,
   criarUsuario,
   editarUsuario,
   forcarTrocaSenha,
@@ -20,6 +23,62 @@ import { useToast } from '../../components/ToastContext';
 import { useAuth } from '../../auth/AuthContext';
 import { usePermissoes } from '../../auth/PermissoesContext';
 import { IconEye, IconEyeOff } from '../../components/Icons';
+import { limparCacheMenuApontamento } from '../../auth/useApontamentoInterno';
+
+const mascaraHora = (v: string) => {
+  const d = v.replace(/\D/g, '').slice(0, 4);
+  return d.length > 2 ? `${d.slice(0, 2)}:${d.slice(2)}` : d;
+};
+
+/**
+ * Apontamento interno (2026-12-17): liberação do menu Apontamento para o cooperado interno,
+ * horário de trabalho e gestor da área (quem ajusta as marcações, além de Raquel e Edilaine).
+ */
+const CamposApontamentoInterno: React.FC<{
+  idPrefixo: string;
+  valor: ApontamentoInternoUsuario;
+  onChange: (v: ApontamentoInternoUsuario) => void;
+  gestores: Usuario[];
+}> = ({ idPrefixo, valor, onChange, gestores }) => {
+  const set = (campo: keyof ApontamentoInternoUsuario, v: unknown) => onChange({ ...valor, [campo]: v });
+  const campoHora = (campo: 'entrada' | 'saida_almoco' | 'retorno_almoco' | 'saida', rotulo: string, obrigatorio = false) => (
+    <div className="form-field">
+      <label>{rotulo}{obrigatorio && valor.habilitado ? ' *' : ''}</label>
+      <input className="form-input" inputMode="numeric" placeholder="HH:MM" value={valor[campo]}
+        onChange={(e) => set(campo, mascaraHora(e.target.value))} />
+    </div>
+  );
+  return (
+    <div style={{ marginTop: 14, padding: '12px 14px', border: '1px solid #e5e7eb', borderRadius: 10, background: '#fafafa' }}>
+      <div className="form-checkbox-row" style={{ marginTop: 0 }}>
+        <input id={`${idPrefixo}-apontamento`} type="checkbox" checked={valor.habilitado} onChange={(e) => set('habilitado', e.target.checked)} />
+        <label htmlFor={`${idPrefixo}-apontamento`}><strong>Cooperado interno: liberar o menu Apontamento</strong> (marcação de ponto pelo computador)</label>
+      </div>
+      {valor.habilitado && (
+        <>
+          <div className="form-row">
+            {campoHora('entrada', 'Entrada', true)}
+            {campoHora('saida_almoco', 'Saída para o almoço', true)}
+          </div>
+          <div className="form-row">
+            {campoHora('retorno_almoco', 'Retorno do almoço', true)}
+            {campoHora('saida', 'Fim do expediente', true)}
+          </div>
+          <div className="form-field">
+            <label>Gestor da área (pode ajustar as marcações)</label>
+            <select className="form-input" value={valor.gestorId} onChange={(e) => set('gestorId', e.target.value ? Number(e.target.value) : '')}>
+              <option value="">Nenhum (somente Raquel e Edilaine ajustam)</option>
+              {gestores.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}
+            </select>
+          </div>
+          <p style={{ fontSize: 11, color: '#888', margin: '4px 0 0' }}>
+            Os 4 horários são obrigatórios. O próprio cooperado só marca e visualiza; quem ajusta é o gestor da área, Raquel ou Edilaine.
+          </p>
+        </>
+      )}
+    </div>
+  );
+};
 
 const TIPOS_COM_EXECUTIVO: TipoUsuario[] = ['consultor', 'executivo_contas'];
 
@@ -32,6 +91,7 @@ const ESTADO_INICIAL_FORM = {
   tipoUsuario: '' as TipoUsuario | '',
   ehExecutivo: false,
   regiaoId: '' as number | '',
+  apontamentoInterno: APONTAMENTO_INTERNO_VAZIO,
 };
 
 const ESTADO_INICIAL_EDICAO = {
@@ -42,6 +102,7 @@ const ESTADO_INICIAL_EDICAO = {
   ehExecutivo: false,
   regiaoId: '' as number | '',
   ativo: true,
+  apontamentoInterno: APONTAMENTO_INTERNO_VAZIO,
 };
 
 const AdminUsuarios: React.FC = () => {
@@ -155,6 +216,7 @@ const AdminUsuarios: React.FC = () => {
       ehExecutivo: Boolean(usuario.eh_executivo),
       regiaoId: usuario.regiao_id,
       ativo: Boolean(usuario.ativo),
+      apontamentoInterno: apontamentoInternoDe(usuario),
     });
     setErroEdicao('');
     setShowEditModal(true);
@@ -190,6 +252,7 @@ const AdminUsuarios: React.FC = () => {
       tipoUsuario: form.tipoUsuario as TipoUsuario,
       ehExecutivo: TIPOS_COM_EXECUTIVO.includes(form.tipoUsuario as TipoUsuario) ? form.ehExecutivo : false,
       regiaoId: Number(form.regiaoId),
+      ...(form.apontamentoInterno.habilitado ? { apontamentoInterno: form.apontamentoInterno } : {}),
     };
     setSalvando(true);
     setErro('');
@@ -222,11 +285,13 @@ const AdminUsuarios: React.FC = () => {
       ehExecutivo: TIPOS_COM_EXECUTIVO.includes(edicao.tipoUsuario as TipoUsuario) ? edicao.ehExecutivo : false,
       regiaoId: Number(edicao.regiaoId),
       ativo: edicao.ativo,
+      apontamentoInterno: edicao.apontamentoInterno,
     };
     setSalvando(true);
     setErroEdicao('');
     try {
       await editarUsuario(usuarioEditando.id, dados);
+      limparCacheMenuApontamento();
       setShowEditModal(false);
       await carregarDados();
     } catch (e) {
@@ -485,6 +550,9 @@ const AdminUsuarios: React.FC = () => {
             </div>
           )}
 
+          <CamposApontamentoInterno idPrefixo="novo" valor={form.apontamentoInterno} gestores={usuarios.filter((u) => u.ativo)}
+            onChange={(v) => setForm((f) => ({ ...f, apontamentoInterno: v }))} />
+
           <p style={{ fontSize: 11, color: '#888', marginTop: 8 }}>O usuário receberá uma senha provisória e será solicitado a trocar no primeiro acesso.</p>
 
           {erro && <p className="form-erro">{erro}</p>}
@@ -562,6 +630,10 @@ const AdminUsuarios: React.FC = () => {
               disabled={!temPermissao('usuarios.inativar')} title={temPermissao('usuarios.inativar') ? undefined : 'Sem permissão para inativar/reativar usuários em Permissões e Grupos'} />
             <label htmlFor="usuario-ativo">Usuário ativo</label>
           </div>
+
+          <CamposApontamentoInterno idPrefixo="edit" valor={edicao.apontamentoInterno}
+            gestores={usuarios.filter((u) => u.ativo && u.id !== usuarioEditando?.id)}
+            onChange={(v) => setEdicao((e) => ({ ...e, apontamentoInterno: v }))} />
 
           {erroEdicao && <p className="form-erro">{erroEdicao}</p>}
 

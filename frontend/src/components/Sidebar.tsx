@@ -7,6 +7,7 @@ import { podeVerFinanceiro } from '../auth/acessoFinanceiro';
 import { relatoriosPermitidos } from '../auth/acessoRelatorios';
 import { calcularAcessoEscalas } from '../auth/acessoEscalas';
 import { podeVerJuridico } from '../auth/acessoJuridico';
+import { useMenuApontamento } from '../auth/useApontamentoInterno';
 import { getAppName, getLogoPath } from '../theme/applyTheme';
 import './Sidebar.css';
 
@@ -123,6 +124,14 @@ const IconEnfermeira = () => (
     <line x1="10.3" y1="5.3" x2="13.7" y2="5.3" />
     <path d="M7.5 8.5a4.5 4.5 0 0 0 9 0" />
     <path d="M4 22v-1.5A5.5 5.5 0 0 1 9.5 15h5a5.5 5.5 0 0 1 5.5 5.5V22" />
+  </svg>
+);
+
+// Apontamento interno: relógio
+const IconRelogio = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="10" />
+    <polyline points="12 6 12 12 16 14" />
   </svg>
 );
 
@@ -273,6 +282,7 @@ const Sidebar: React.FC<Props> = ({ collapsed, onToggle }) => {
   const location = useLocation();
   const { usuario, logout } = useAuth();
   const { permissoes, temPermissao } = usePermissoes();
+  const menuApontamento = useMenuApontamento(usuario?.id);
 
   // Faturamento: item principal do menu (padrão para o perfil Faturamento; ver auth/acessoFaturamento.ts)
   const incluirFaturamento = (menu: MenuItem[]): MenuItem[] => {
@@ -381,7 +391,11 @@ const Sidebar: React.FC<Props> = ({ collapsed, onToggle }) => {
   const [submenusAbertos, setSubmenusAbertos] = useState<Record<string, boolean>>({});
 
   const ehSuporteOuAdmin = usuario?.perfil === 'administrador' || usuario?.perfil === 'suporte';
-  const itensPrincipais = obterItensMenu();
+  // Apontamento interno: liberado por usuário no Cadastro de Usuários (não por perfil); fica no fim do menu
+  const itensPrincipais = [
+    ...obterItensMenu(),
+    ...(menuApontamento ? [{ label: 'Apontamento', path: '/dashboard/apontamento', icone: IconRelogio }] : []),
+  ];
   // Permissões e Grupos fica como submenu de Cadastro de Usuários (só sobe ao menu principal se o usuário não vê Usuários)
   const permissoesNoSubmenu = itensPrincipais.some((i) => i.path === '/dashboard/usuarios') && itensPrincipais.some((i) => i.path === '/dashboard/permissoes');
   const itensMenu = permissoesNoSubmenu ? itensPrincipais.filter((i) => i.path !== '/dashboard/permissoes') : itensPrincipais;

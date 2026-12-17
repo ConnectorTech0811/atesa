@@ -34,6 +34,7 @@ import { relatoriosPermitidos } from '../../auth/acessoRelatorios';
 import { calcularAcessoEscalas } from '../../auth/acessoEscalas';
 import { podeVerJuridico } from '../../auth/acessoJuridico';
 import Juridico from './juridico/Juridico';
+import ApontamentoInterno from './apontamento/ApontamentoInterno';
 // import Ocorrencias from './Ocorrencias'; // TODO: ativar quando módulo Ocorrências for priorizado
 import './DashboardLayout.css';
 
@@ -210,6 +211,10 @@ const DashboardLayout: React.FC = () => {
                   : paginaInicial === '/dashboard/juridico'
                     ? <div style={{ padding: 32, color: '#666' }}>Seu acesso ao Jurídico foi bloqueado em Permissões e Grupos. Fale com o administrador.</div>
                     : <Redirect to={paginaInicial} />}
+              </Route>
+              {/* Apontamento interno: vale por usuário (Cadastro de Usuários), não por perfil; a tela confere a liberação */}
+              <Route exact path="/dashboard/apontamento">
+                <ApontamentoInterno />
               </Route>
               <Route exact path="/dashboard/supervisao">
                 {podeAcessarRota('/dashboard/supervisao') ? <Supervisao /> : semAcesso('/dashboard/supervisao')}
