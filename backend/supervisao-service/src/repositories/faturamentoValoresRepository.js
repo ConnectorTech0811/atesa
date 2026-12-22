@@ -53,6 +53,8 @@ async function ultimaAliquotaIss(empresaId) {
   }
 }
 
+const emReais = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+
 export async function obterReferenciasValores(empresaId) {
   const emp = Number(empresaId);
   if (!emp) throw erro400('Selecione o cliente.');
@@ -99,6 +101,11 @@ export async function obterReferenciasValores(empresaId) {
       tipo_escala: v.tipo_escala, recebe_por: v.recebe_por, insalubridade: v.insalubridade,
       periculosidade: !!Number(v.periculosidade), adicional_noturno: !!Number(v.adicional_noturno),
       valor_vr_dia: Number(v.valor_vr_dia) || 0, valor_vt_dia: Number(v.valor_vt_dia) || 0, horario: v.horario,
+      // Valores (R$) informados na vaga; null = a planilha usa a regra padrão
+      valor_insalubridade: emReais(v.valor_insalubridade),
+      valor_adicional_noturno: emReais(v.valor_adicional_noturno),
+      valor_dar: emReais(v.valor_dar),
+      valor_ajuda_custo: emReais(v.valor_ajuda_custo),
     })),
     aliquotas: {
       irrf: pct('irrf_geral'),
