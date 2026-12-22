@@ -2,7 +2,7 @@ import { IonButton } from '@ionic/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CadastroESocial, ConfigESocial, LinhaImportacao, LoteESocial, RemuneracaoESocial, ResumoCompetencia, SituacaoCertificado,
-  importarRemuneracoesESocial, listarCadastrosESocial, listarLotesESocial, listarRemuneracoesESocial,
+  importarRemuneracoesESocial, gerarRemuneracoesDoFinanceiro, listarCadastrosESocial, listarLotesESocial, listarRemuneracoesESocial,
   importarListaTrabalhadoresESocial, marcarCadastrosExistentes, obterConfigESocial, obterResumoCompetencia, removerRemuneracaoESocial, salvarConfigESocial,
 } from '../../../api/esocialApi';
 import {
@@ -308,6 +308,18 @@ export const SecaoFolha: React.FC = () => {
     } catch (e) { setErro(e instanceof Error ? e.message : 'Erro ao importar planilha.'); }
   };
 
+  const gerarDoFinanceiro = async () => {
+    if (!window.confirm(`Gerar as remunerações de ${formatarCompetencia(competencia)} a partir dos repasses PAGOS no Financeiro? Quem já tem remuneração importada terá os valores substituídos (exceto S-1200 já aceito).`)) return;
+    try {
+      const r = await gerarRemuneracoesDoFinanceiro(competencia);
+      const partes = [`${r.geradas} remuneração(ões) gerada(s) pelo Financeiro.`];
+      if (r.ignorados.length) partes.push(`Ignorados: ${r.ignorados.map((i) => `${i.nome} (${i.motivo})`).join('; ')}.`);
+      if (r.aguardando_pagamento.length) partes.push(`Aguardando pagamento: ${r.aguardando_pagamento.map((a) => `${a.nome} (${a.codigo}, ${a.situacao})`).join('; ')}.`);
+      setMensagem(partes.join(' '));
+      carregar();
+    } catch (e) { setErro(e instanceof Error ? e.message : 'Erro ao gerar pelo Financeiro.'); }
+  };
+
   const remover = async (l: RemuneracaoESocial) => {
     if (!window.confirm(`Remover a remuneração de ${l.nome} em ${formatarCompetencia(competencia)}?`)) return;
     try { await removerRemuneracaoESocial(competencia, l.candidato_id); carregar(); }
@@ -341,6 +353,10 @@ export const SecaoFolha: React.FC = () => {
             </IonButton>
             <IonButton style={podeImportar ? undefined : { display: 'none' }} size="small" shape="round" color="success" disabled={!aberta} onClick={() => arquivoRef.current?.click()}>
               Importar planilha (CSV)
+            </IonButton>
+            <IonButton style={podeImportar ? undefined : { display: 'none' }} size="small" shape="round" color="primary" disabled={!aberta} onClick={gerarDoFinanceiro}
+              title="Bruto = rubricas 1xxx (ato cooperativo, ad. noturno, insalubridade) dos repasses pagos; INSS e IRRF lançados no pagamento; data do pagamento">
+              Gerar pelo Financeiro
             </IonButton>
             <input ref={arquivoRef} type="file" accept=".csv,text/csv" hidden
               onChange={(e) => { const f = e.target.files?.[0]; if (f) importar(f); e.target.value = ''; }} />

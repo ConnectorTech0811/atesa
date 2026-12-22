@@ -7,7 +7,7 @@ interface Props {
   candidatoId: number;
   candidatoNome: string;
   alocacaoId?: number | null;
-  tipoPredefinido?: 'hora_adicional' | 'hora_extra' | 'adicional_noturno' | 'desconto' | 'bonificacao';
+  tipoPredefinido?: 'hora_adicional' | 'hora_extra' | 'hora_excedente_100' | 'adicional_noturno' | 'desconto' | 'bonificacao';
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -106,6 +106,7 @@ export const ModalLancamentoComplemento: React.FC<Props> = ({
   const rotuloTipo = {
     hora_adicional: 'Horas Excedentes',
     hora_extra: 'Horas Excedentes',
+    hora_excedente_100: 'Horas Excedentes 100%',
     adicional_noturno: 'Adicional Noturno',
     desconto: 'Desconto de Horas',
     bonificacao: 'Bonificação (R$)',
@@ -150,7 +151,8 @@ export const ModalLancamentoComplemento: React.FC<Props> = ({
                     onChange={(e) => setTipo(e.target.value as any)}
                     required
                   >
-                    <option value="hora_adicional">Horas Excedentes</option>
+                    <option value="hora_adicional">Horas Excedentes (50%)</option>
+                    <option value="hora_excedente_100">Horas Excedentes 100% (domingo/feriado)</option>
                     <option value="adicional_noturno">Adicional Noturno</option>
                     <option value="desconto">Desconto de Horas</option>
                   </select>

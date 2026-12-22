@@ -14,23 +14,29 @@
 //    (horário da vaga; sem horário: 12 h no plantão, 8 h no procedimento, 220 h no mensal).
 //  • Adicional noturno (só vaga com Ad. Noturno = Sim): com valor (R$) informado na vaga, valor × plantões
 //    noturnos (procedimento: × dias; mensal: proporcional ao mês); sem valor informado,
-//    valor da hora × 20% × horas noturnas apuradas.
-//  • Hora excedente = valor da hora × 1,5 × horas excedentes apuradas.
+//    valor da hora × % do cliente (Regras de apuração; padrão 20%, alguns clientes 30%) × horas noturnas apuradas.
+//  • Hora excedente 50% = valor da hora × 1,5 × horas excedentes apuradas;
+//    hora excedente 100% (lançada pela Supervisão) = valor da hora × 2.
+//  • DSR/Folga (status da aba Ajuste): cada dia vale uma unidade (plantão ou dia) de remuneração +
+//    insalubridade; na vaga por hora, as horas da jornada da vaga; na mensal já estão no salário.
+//    Falta ("Não exerceu atividade") e licenças não geram valor nem desconto (ATESA, 2026-12-22).
 //  • VR/VT = valor/dia do Parâmetro × plantões (ou dias trabalhados).
 //  • Ajuda de custo = valor (R$) da vaga × quantidade. Como VR/VT, fica fora dos serviços (sem DAR e sem IR).
-//  • Serviços prestados = remuneração + insalubridade + periculosidade + ad. noturno + hora excedente.
-//  • Provisão DAR: com valor (R$) informado na vaga, valor × quantidade + DAR% da hora excedente;
-//    sem valor informado, serviços × DAR% (padrão 8,33% = 1/12).
+//  • Serviços prestados = remuneração + insalubridade + periculosidade + ad. noturno + horas excedentes + DSR/folga.
+//  • Provisão DAR: com valor (R$) informado na vaga, valor × quantidade + DAR% das horas excedentes e do DSR/folga;
+//    sem valor informado, serviços × DAR% (padrão 8,33% = 1/12). VT entra na base só nos clientes
+//    marcados com "D.A.R. também sobre o VT"; ajuda de custo nunca entra.
 //  • Total do cooperado = serviços + VR/VT + ajuda de custo.
 //  • Taxa Adm = (total do cooperado + DAR) × taxa de serviço do Parâmetro.
 //  • NF = serviços + VR/VT + ajuda de custo + DAR + taxa adm. Retenções: IR sobre serviços; PIS, COFINS e ISS sobre a NF.
 //  • Fatura = NF − retenções.
-import type { LinhaFaturamento, ReferenciasValoresFaturamento, VagaValoresReferencia } from '../api/escalaFaturamentoApi';
+import type { LinhaFaturamento, ReferenciasValoresFaturamento, RegrasApuracao, VagaValoresReferencia } from '../api/escalaFaturamentoApi';
 import { DIAS_MES, insalubridadeDaVaga, valorInformado } from './adicionalNoturno';
 
 export const PERCENTUAL_PERICULOSIDADE = 30;
 export const PERCENTUAL_AD_NOTURNO = 20;
 export const FATOR_HORA_EXCEDENTE = 1.5;
+export const FATOR_HORA_EXCEDENTE_100 = 2;
 const HORAS_MES = 220;
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -58,9 +64,17 @@ export interface ParametrosCalculo {
   cofins: number;
   dar: number;
   salarioMinimo: number;
+  /** Adicional noturno (%) do cliente (Regras de apuração). Padrão 20. */
+  percentualAdNoturno?: number;
+  /** D.A.R. também sobre o VT (regra do cliente). */
+  darIncluiVt?: boolean;
 }
 
-export function parametrosDasReferencias(ref: ReferenciasValoresFaturamento, ajustes: { taxaAdmPadrao: number | null; issPercentual: number | null }): ParametrosCalculo {
+export function parametrosDasReferencias(
+  ref: ReferenciasValoresFaturamento,
+  ajustes: { taxaAdmPadrao: number | null; issPercentual: number | null },
+  regras?: Pick<RegrasApuracao, 'percentual_adicional_noturno' | 'dar_inclui_vt'> | null,
+): ParametrosCalculo {
   const taxaAdmPorUnidade = new Map<number, number>();
   for (const u of ref.unidades) if (u.taxa_adm_percentual !== null) taxaAdmPorUnidade.set(u.id, u.taxa_adm_percentual);
   return {
@@ -73,6 +87,8 @@ export function parametrosDasReferencias(ref: ReferenciasValoresFaturamento, aju
     cofins: ref.aliquotas.cofins,
     dar: ref.aliquotas.dar,
     salarioMinimo: ref.salario_minimo,
+    percentualAdNoturno: regras?.percentual_adicional_noturno ?? PERCENTUAL_AD_NOTURNO,
+    darIncluiVt: !!regras?.dar_inclui_vt,
   };
 }
 
@@ -90,6 +106,9 @@ export interface LinhaValores {
   periculosidade: number;
   ad_noturno: number;
   hora_excedente: number;
+  hora_excedente_100: number;
+  /** DSR e Folga lançados na aba Ajuste (dias × valor da unidade). */
+  dsr_folga: number;
   vr: number;
   vt: number;
   ajuda_custo: number;
@@ -108,7 +127,7 @@ export interface LinhaValores {
 
 const ZERO = {
   unidade: '' as const, quantidade: 0, valor_unitario: 0, valor_hora: 0, remuneracao: 0, insalubridade: 0, periculosidade: 0,
-  ad_noturno: 0, hora_excedente: 0, vr: 0, vt: 0, ajuda_custo: 0, total_cooperado: 0, servicos_prestados: 0, prov_dar: 0,
+  ad_noturno: 0, hora_excedente: 0, hora_excedente_100: 0, dsr_folga: 0, vr: 0, vt: 0, ajuda_custo: 0, total_cooperado: 0, servicos_prestados: 0, prov_dar: 0,
   taxa_adm_percentual: null, taxa_adm: 0, nf: 0, ret_ir: 0, ret_pis: 0, ret_cofins: 0, ret_iss: 0, fatura: 0,
 };
 
@@ -192,21 +211,37 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
       adNoturno = anInformado * quantidade;
     }
   } else if (vaga.adicional_noturno) {
-    adNoturno = valorHora * (PERCENTUAL_AD_NOTURNO / 100) * (Number(l.ad_noturno) || 0);
+    adNoturno = valorHora * ((p.percentualAdNoturno ?? PERCENTUAL_AD_NOTURNO) / 100) * (Number(l.ad_noturno) || 0);
   }
   if (!vaga.adicional_noturno && Number(l.ad_noturno) > 0) {
     pendencias.push(`${l.ad_noturno} h noturnas apuradas, mas a vaga está com Ad. Noturno = Não no Parâmetro.`);
   }
   const horaExcedente = unidade === 'hora' ? 0 : valorHora * FATOR_HORA_EXCEDENTE * (Number(l.hora_excedente) || 0);
+  // Hora excedente 100%: lançada à parte pela Supervisão (não está nas horas trabalhadas), 2× o valor da hora
+  const horaExcedente100 = valorHora * FATOR_HORA_EXCEDENTE_100 * (Number(l.hora_excedente_100) || 0);
+
+  // DSR e Folga (aba Ajuste): uma unidade por dia; na vaga mensal já estão no salário
+  const diasDsr = (Number(l.dias_dsr) || 0) + (Number(l.dias_folga) || 0);
+  let dsrFolga = 0;
+  if (diasDsr > 0 && unidade !== 'mês') {
+    if (unidade === 'hora') {
+      if (horasJornada === null) pendencias.push(`${diasDsr} dia(s) de DSR/folga sem horário na vaga para saber quantas horas pagar.`);
+      dsrFolga = (salario + insalUnit + pericUnit) * (horasJornada ?? 0) * diasDsr;
+    } else {
+      dsrFolga = (salario + insalUnit + pericUnit) * diasDsr;
+    }
+  }
   const vr = (Number(vaga.valor_vr_dia) || 0) * diasAjuda;
   const vt = (Number(vaga.valor_vt_dia) || 0) * diasAjuda;
   const ajudaCusto = (ajudaInformada ?? 0) * quantidade;
 
-  const servicos = r2(remuneracao) + r2(insalubridade) + r2(periculosidade) + r2(adNoturno) + r2(horaExcedente);
+  const servicos = r2(remuneracao) + r2(insalubridade) + r2(periculosidade) + r2(adNoturno) + r2(horaExcedente)
+    + r2(horaExcedente100) + r2(dsrFolga);
   const totalCooperado = servicos + r2(vr) + r2(vt) + r2(ajudaCusto);
+  const vtNoDar = p.darIncluiVt ? r2(vt) : 0;
   const provDar = darInformado !== null
-    ? r2(darInformado * quantidade + r2(horaExcedente) * (p.dar / 100))
-    : r2(servicos * (p.dar / 100));
+    ? r2(darInformado * quantidade + (r2(horaExcedente) + r2(horaExcedente100) + r2(dsrFolga) + vtNoDar) * (p.dar / 100))
+    : r2((servicos + vtNoDar) * (p.dar / 100));
 
   const taxaPct = (l.unidade_id != null && p.taxaAdmPorUnidade.has(l.unidade_id))
     ? p.taxaAdmPorUnidade.get(l.unidade_id)!
@@ -230,6 +265,8 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
     periculosidade: r2(periculosidade),
     ad_noturno: r2(adNoturno),
     hora_excedente: r2(horaExcedente),
+    hora_excedente_100: r2(horaExcedente100),
+    dsr_folga: r2(dsrFolga),
     vr: r2(vr),
     vt: r2(vt),
     ajuda_custo: r2(ajudaCusto),
@@ -262,6 +299,8 @@ export const COLUNAS_VALORES: { titulo: string; chave: ChaveValor; moeda: boolea
   { titulo: 'PERICULOSIDADE', chave: 'periculosidade', moeda: true },
   { titulo: 'AD. NOTURNO', chave: 'ad_noturno', moeda: true },
   { titulo: 'HORA EXCEDENTE', chave: 'hora_excedente', moeda: true },
+  { titulo: 'HORA EXC. 100%', chave: 'hora_excedente_100', moeda: true },
+  { titulo: 'DSR/FOLGA', chave: 'dsr_folga', moeda: true },
   { titulo: 'AJUDA CUSTO VR', chave: 'vr', moeda: true },
   { titulo: 'AJUDA CUSTO VT', chave: 'vt', moeda: true },
   { titulo: 'AJUDA DE CUSTO', chave: 'ajuda_custo', moeda: true },

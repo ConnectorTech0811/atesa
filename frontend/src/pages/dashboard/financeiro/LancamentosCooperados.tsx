@@ -108,15 +108,17 @@ export const LancamentosCooperados: React.FC = () => {
 
   const novoAdiantamento = () => abrir({
     titulo: 'Adiantamento ao cooperado',
-    descricao: 'Cria o pagamento do adiantamento na fila (sujeito às mesmas travas de liberação) e um débito de compensação, que só passa a valer depois que o adiantamento for pago.',
+    descricao: 'Cria o pagamento do adiantamento na fila (sujeito às mesmas travas de liberação) e o desconto de compensação, de uma vez ou parcelado, que só passa a valer depois que o adiantamento for pago. Limite: 30% da remuneração do mês; acima disso, só com exceção autorizada.',
     campos: [
       { nome: 'candidatoId', rotulo: 'Cooperado', tipo: 'select', obrigatorio: true, opcoes: opcoesCooperados },
       { nome: 'competencia', rotulo: 'Competência (AAAA-MM)', obrigatorio: true, largura: 'metade' },
       { nome: 'compensarAPartir', rotulo: 'Compensar a partir de (AAAA-MM)', obrigatorio: true, largura: 'metade' },
-      { nome: 'valor', rotulo: 'Valor', tipo: 'numero', obrigatorio: true },
+      { nome: 'valor', rotulo: 'Valor', tipo: 'numero', obrigatorio: true, largura: 'metade' },
+      { nome: 'parcelas', rotulo: 'Descontar em (parcelas)', tipo: 'numero', obrigatorio: true, largura: 'metade', ajuda: '1 = desconto de uma vez; 2 a 12 = uma parcela por mês.' },
+      { nome: 'excecao', rotulo: 'Acima de 30% da remuneração', tipo: 'checkbox', placeholder: 'Autorizado pela diretoria administrativa (exceção)' },
       { nome: 'motivo', rotulo: 'Motivo / solicitação', tipo: 'textarea', obrigatorio: true },
     ],
-    valoresIniciais: { competencia, compensarAPartir: competencia, candidatoId: cooperados[0]?.id ?? '' },
+    valoresIniciais: { competencia, compensarAPartir: competencia, candidatoId: cooperados[0]?.id ?? '', parcelas: 1, excecao: false },
     acao: (v) => registrarAdiantamento(v),
     sucesso: 'Adiantamento registrado na fila de pagamentos.',
   });
@@ -128,8 +130,9 @@ export const LancamentosCooperados: React.FC = () => {
           <div>
             <h3 className="table-card-title">Gerar lançamentos da competência</h3>
             <p style={{ margin: '4px 0 0 0', fontSize: 13, color: '#64748b' }}>
-              Fontes: remuneração importada no eSocial (bruto, INSS, IRRF), descontos fixos e cotas do cadastro do cooperado. Descontos em percentual e
-              quota-parte não são lançados enquanto a ATESA não definir a regra. Cada item tem uma chave de origem: o mesmo desconto não é lançado duas vezes.
+              Fonte do bruto: processos de faturamento APROVADOS da competência, separados por rubrica (1010 Ato cooperativo, 1020 Ad. noturno,
+              1021 Insalubridade, 2027 VT, 2028 VR, 2034 Ajuda de custo). INSS, seguro de vida e rateio (%) incidem sobre as rubricas que começam com 1;
+              a quota-parte é descontada por parcela. Cada item tem uma chave de origem: nada é lançado duas vezes.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -142,16 +145,17 @@ export const LancamentosCooperados: React.FC = () => {
         {previa && (
           <div className="table-responsive">
             <table className="monitoramento-table" style={{ fontSize: 12 }}>
-              <thead><tr><th /><th>Cooperado</th><th>Origem</th><th>Descrição</th><th>Tipo</th><th style={{ textAlign: 'right' }}>Valor</th><th>Situação</th></tr></thead>
+              <thead><tr><th /><th>Cooperado</th><th>Origem</th><th>Rubrica</th><th>Descrição</th><th>Tipo</th><th style={{ textAlign: 'right' }}>Valor</th><th>Situação</th></tr></thead>
               <tbody>
-                {previa.itens.length === 0 ? <tr><td colSpan={7} style={{ textAlign: 'center', padding: 20, color: '#94a3b8' }}>Nada a lançar.</td></tr>
+                {previa.itens.length === 0 ? <tr><td colSpan={8} style={{ textAlign: 'center', padding: 20, color: '#94a3b8' }}>Nada a lançar.</td></tr>
                   : previa.itens.map((i) => {
                     const selecionavel = i.situacao === 'novo' || i.situacao === 'requer_confirmacao';
                     return (
                       <tr key={i.chave}>
                         <td><input type="checkbox" disabled={!selecionavel} checked={marcadas.has(i.chave)} onChange={() => { const s = new Set(marcadas); if (s.has(i.chave)) s.delete(i.chave); else s.add(i.chave); setMarcadas(s); }} /></td>
                         <td>{i.nome}</td>
-                        <td>{{ esocial_remuneracao: 'Remuneração (eSocial)', cadastro_descontos: 'Cadastro de descontos', cota_mensal: 'Cotas mensais' }[i.fonte] ?? i.fonte}</td>
+                        <td>{{ faturamento: 'Faturamento aprovado', esocial_remuneracao: 'Remuneração importada', cadastro_descontos: 'Cadastro de descontos', cota_mensal: 'Cotas mensais' }[i.fonte] ?? i.fonte}</td>
+                        <td>{i.rubrica ?? '—'}</td>
                         <td>{i.descricao}{i.observacao && <div style={{ color: '#64748b' }}>{i.observacao}</div>}</td>
                         <td>{i.tipo === 'credito' ? 'Crédito' : 'Débito'}</td>
                         <td style={{ textAlign: 'right' }}>{moeda(i.valor)}</td>

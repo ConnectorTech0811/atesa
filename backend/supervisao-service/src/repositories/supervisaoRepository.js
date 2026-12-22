@@ -75,7 +75,7 @@ export async function inicializarTabelasSupervisao() {
         candidato_id INT NOT NULL,
         alocacao_id INT NULL,
         data_referencia DATE NOT NULL,
-        tipo ENUM('hora_adicional', 'hora_extra', 'adicional_noturno', 'desconto', 'bonificacao') NOT NULL,
+        tipo ENUM('hora_adicional', 'hora_extra', 'hora_excedente_100', 'adicional_noturno', 'desconto', 'bonificacao') NOT NULL,
         quantidade_horas DECIMAL(5,2) NULL,
         quantidade_minutos INT NULL,
         valor DECIMAL(10,2) NULL DEFAULT 0,
@@ -121,6 +121,17 @@ export async function inicializarTabelasSupervisao() {
     ).catch((e) => console.warn('[supervisao] tipo_alteracao:', e?.message));
     // Perfil de quem registrou a alteração (exibido na linha do tempo junto do nome)
     try { await pool.query(`ALTER TABLE supervisao_historico_operacao ADD COLUMN usuario_perfil VARCHAR(50) NULL AFTER usuario_nome`); } catch { /* coluna já existe */ }
+    // Hora excedente 100% (2× o valor da hora), confirmada pela ATESA em 2026-12-22
+    try {
+      const [[col]] = await pool.query(
+        `SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'supervisao_horas_complementares' AND COLUMN_NAME = 'tipo'`
+      );
+      if (col && !String(col.t).includes('hora_excedente_100')) {
+        await pool.query(`ALTER TABLE supervisao_horas_complementares MODIFY COLUMN tipo
+          ENUM('hora_adicional', 'hora_extra', 'hora_excedente_100', 'adicional_noturno', 'desconto', 'bonificacao') NOT NULL`);
+      }
+    } catch (e) { console.error('Não foi possível incluir o tipo hora_excedente_100:', e.message); }
 
     // 4. Tabela de Solicitações de Reset de Senha de Cooperado
     await pool.query(`
@@ -279,6 +290,7 @@ export async function obterResumoDashboard({ periodo, dataInicio, dataFim, candi
   const [rowsCompl] = await pool.query(sqlCompl, paramsCompl).catch(() => [[]]);
 
   let minutosAdicionais = 0;
+  let minutosAdicionais100 = 0;
   let minutosNoturno = 0;
   let minutosDesconto = 0;
   let valorBonificacoes = 0;
@@ -286,6 +298,7 @@ export async function obterResumoDashboard({ periodo, dataInicio, dataFim, candi
   for (const c of rowsCompl) {
     const mins = Number(c.totalMinutos) || 0;
     if (c.tipo === 'hora_adicional' || c.tipo === 'hora_extra') minutosAdicionais += mins;
+    if (c.tipo === 'hora_excedente_100') minutosAdicionais100 += mins;
     if (c.tipo === 'adicional_noturno') minutosNoturno += mins;
     if (c.tipo === 'desconto') minutosDesconto += mins;
     if (c.tipo === 'bonificacao') valorBonificacoes += Number(c.totalValor) || 0;
@@ -304,6 +317,7 @@ export async function obterResumoDashboard({ periodo, dataInicio, dataFim, candi
       horasTrabalhadasHoje: horasTrabalhadasFormatadas,
       horasTrabalhadasMinutos,
       horasAdicionais: minutosParaFormatado(minutosAdicionais),
+      horasAdicionais100: minutosParaFormatado(minutosAdicionais100),
       adicionalNoturno: minutosParaFormatado(minutosNoturno),
       descontoHoras: minutosParaFormatado(minutosDesconto),
       bonificacoesTotal: valorBonificacoes,
@@ -559,6 +573,7 @@ export async function obterDetalhesCooperadoMonitoramento(candidatoId, { dataIni
 
   // Totalizadores de complementos
   let minutosAdicionais = 0;
+  let minutosAdicionais100 = 0;
   let minutosNoturno = 0;
   let minutosDesconto = 0;
   let valorBonificacoes = 0;
@@ -566,6 +581,7 @@ export async function obterDetalhesCooperadoMonitoramento(candidatoId, { dataIni
   for (const c of complementos) {
     const mins = Number(c.quantidade_minutos) || (Number(c.quantidade_horas) * 60) || 0;
     if (c.tipo === 'hora_adicional' || c.tipo === 'hora_extra') minutosAdicionais += mins;
+    if (c.tipo === 'hora_excedente_100') minutosAdicionais100 += mins;
     if (c.tipo === 'adicional_noturno') minutosNoturno += mins;
     if (c.tipo === 'desconto') minutosDesconto += mins;
     if (c.tipo === 'bonificacao') valorBonificacoes += Number(c.valor) || 0;
@@ -603,6 +619,7 @@ export async function obterDetalhesCooperadoMonitoramento(candidatoId, { dataIni
       totalMinutos,
       totalAjustes,
       horasAdicionais: minutosParaFormatado(minutosAdicionais),
+      horasAdicionais100: minutosParaFormatado(minutosAdicionais100),
       adicionalNoturno: minutosParaFormatado(minutosNoturno),
       descontoHoras: minutosParaFormatado(minutosDesconto),
       bonificacoesTotal: valorBonificacoes,
@@ -1169,12 +1186,15 @@ export async function excluirObservacaoApontamento(apontamentoId, observacaoId, 
 }
 
 // ── 8. Gestão de Horas Complementares & Bonificações (2ª Entrega) ────────────
+export const TIPOS_COMPLEMENTO = ['hora_adicional', 'hora_extra', 'hora_excedente_100', 'adicional_noturno', 'desconto', 'bonificacao'];
+
 export async function criarComplementoCooperado(candidatoId, dados, usuarioLogado, ip = null) {
   const { dataReferencia, tipo, quantidadeHoras, quantidadeMinutos, valor, motivo, observacao, alocacaoId } = dados;
 
   if (!tipo || !dataReferencia || !motivo) {
     throw new Error('Preencha tipo, data de referência e motivo do lançamento.');
   }
+  if (!TIPOS_COMPLEMENTO.includes(tipo)) throw Object.assign(new Error('Tipo de lançamento inválido.'), { status: 400 });
 
   const mins = quantidadeMinutos !== undefined && quantidadeMinutos !== null && quantidadeMinutos !== ''
     ? Number(quantidadeMinutos)

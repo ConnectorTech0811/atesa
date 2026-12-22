@@ -164,7 +164,9 @@ router.post(p3('/financeiro/lancamentos'), exigirLancamentos, responder((req) =>
 router.post(p3('/financeiro/lancamentos/:id/cancelar'), exigirLancamentos, responder((req) => cancelarLancamento(req.params.id, req.body ?? {}, u(req)), 'Erro ao cancelar lançamento.'));
 router.post(p3('/financeiro/lancamentos/:id/estornar'), exigirLancamentos, responder((req) => estornarLancamento(req.params.id, req.body ?? {}, u(req)), 'Erro ao estornar lançamento.', 201));
 router.post(p3('/financeiro/lancamentos/:id/adiar'), exigirLancamentos, responder((req) => adiarCompensacao(req.params.id, req.body ?? {}, u(req)), 'Erro ao adiar compensação.'));
-router.post(p3('/financeiro/adiantamentos'), exigirLancamentos, responder((req) => registrarAdiantamento(req.body ?? {}, u(req)), 'Erro ao registrar adiantamento.', 201));
+router.post(p3('/financeiro/adiantamentos'), exigirLancamentos, responder((req) => registrarAdiantamento(req.body ?? {}, u(req), {
+  podeExcecao: podeAcessarItemFinanceiro(req, 'financeiro.excecao_pagamento'),
+}), 'Erro ao registrar adiantamento.', 201));
 router.get(p3('/financeiro/bloqueios'), exigirLancamentos, responder((req) => listarBloqueios(req.query), 'Erro ao listar bloqueios.'));
 router.post(p3('/financeiro/bloqueios'), exigirLancamentos, responder((req) => bloquearPagamentos(req.body ?? {}, u(req)), 'Erro ao bloquear pagamentos.', 201));
 router.post(p3('/financeiro/bloqueios/:id/encerrar'), exigirLancamentos, responder((req) => encerrarBloqueio(req.params.id, req.body ?? {}, u(req)), 'Erro ao encerrar bloqueio.'));

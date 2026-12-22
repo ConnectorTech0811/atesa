@@ -74,6 +74,7 @@ export function normalizarRegras(dados = {}, base = REGRAS_PADRAO) {
   if (dados.janela_escala_horas !== undefined) r.janela_escala_horas = num(dados.janela_escala_horas, 1, 12, 'Janela da escala (h)');
   if (dados.limite_entrada_antecipada_minutos !== undefined) r.limite_entrada_antecipada_minutos = numOuNulo(dados.limite_entrada_antecipada_minutos, 0, 240, 'Limite de entrada antecipada (min)');
   if (dados.limite_saida_posterior_minutos !== undefined) r.limite_saida_posterior_minutos = numOuNulo(dados.limite_saida_posterior_minutos, 0, 240, 'Limite de saída após o horário (min)');
+  if (dados.percentual_adicional_noturno !== undefined) r.percentual_adicional_noturno = num(dados.percentual_adicional_noturno, 0, 100, 'Adicional noturno (%)');
   if (dados.arredondamento_minutos !== undefined) {
     const n = Number(dados.arredondamento_minutos);
     if (![0, 5, 10, 15, 30].includes(n)) throw erro400('Arredondamento deve ser 0, 5, 10, 15 ou 30 minutos.');
@@ -85,7 +86,7 @@ export function normalizarRegras(dados = {}, base = REGRAS_PADRAO) {
       r[k] = String(dados[k]).slice(0, 5);
     }
   }
-  for (const k of ['hora_noturna_reduzida', 'extras_automaticos', 'plantao_sem_batida_gera_falta']) {
+  for (const k of ['hora_noturna_reduzida', 'extras_automaticos', 'plantao_sem_batida_gera_falta', 'dar_inclui_vt']) {
     if (dados[k] !== undefined) r[k] = !!dados[k];
   }
   for (const k of ['refeicao_nao_registrada', 'pausa_nao_registrada']) {

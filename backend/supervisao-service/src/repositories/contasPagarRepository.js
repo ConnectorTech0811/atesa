@@ -243,10 +243,13 @@ export async function aprovarConta(id, usuario) {
   return emTransacao(async (conn) => {
     const c = await carregarConta(conn, id);
     if (c.situacao !== 'aguardando_aprovacao') throw erro(409, `Conta "${c.situacao}".`);
+    // ATESA (2026-12-22): quem cadastra não aprova o próprio lançamento
+    if (c.criado_por_id && Number(c.criado_por_id) === Number(usuario.id)) {
+      throw erro(403, 'Quem cadastrou a conta não pode aprová-la: a aprovação deve ser feita por outra pessoa (diretoria administrativa).');
+    }
     await conn.query(`UPDATE contas_pagar SET situacao = 'aprovada', aprovado_por_id = ?, aprovado_por_nome = ?, aprovado_em = NOW(), motivo_situacao = NULL WHERE id = ?`, [usuario.id ?? null, usuario.nome ?? null, c.id]);
     await auditarFin(conn, usuario, {
       entidade: 'conta_pagar', entidadeId: c.id, acao: 'aprovacao', anterior: c.situacao, novo: 'aprovada',
-      motivo: Number(c.criado_por_id) === Number(usuario.id) ? 'Aprovada pelo mesmo usuário que cadastrou.' : null,
     });
     return { ok: true };
   });

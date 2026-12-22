@@ -107,7 +107,7 @@ export interface HoraComplementar {
   candidato_id: number;
   alocacao_id?: number | null;
   data_referencia: string;
-  tipo: 'hora_adicional' | 'hora_extra' | 'adicional_noturno' | 'desconto' | 'bonificacao';
+  tipo: 'hora_adicional' | 'hora_extra' | 'hora_excedente_100' | 'adicional_noturno' | 'desconto' | 'bonificacao';
   quantidade_horas?: number | null;
   quantidade_minutos?: number | null;
   valor?: number | null;
@@ -284,7 +284,7 @@ export interface DadosEdicaoApontamento {
 
 export interface DadosLancamentoComplemento {
   dataReferencia: string;
-  tipo: 'hora_adicional' | 'hora_extra' | 'adicional_noturno' | 'desconto' | 'bonificacao';
+  tipo: 'hora_adicional' | 'hora_extra' | 'hora_excedente_100' | 'adicional_noturno' | 'desconto' | 'bonificacao';
   quantidadeHoras?: number;
   quantidadeMinutos?: number;
   valor?: number;

@@ -35,6 +35,11 @@ export const REGRAS_PADRAO = Object.freeze({
   pausa_nao_registrada: 'nao_descontar',
   // Plantão previsto na escala, já passado e sem batida no App, entra como falta
   plantao_sem_batida_gera_falta: true,
+  // Valores (planilha de faturamento), por cliente — respostas da ATESA (2026-12-22):
+  // adicional noturno padrão 20%, alguns clientes 30% (ex.: Plasc Gold);
+  percentual_adicional_noturno: 20,
+  // D.A.R. sobre os serviços (REM + INSAL. + AD. NOTURNO + DSR); em alguns clientes também sobre o VT.
+  dar_inclui_vt: false,
 });
 
 const MIN_DIA = 1440;

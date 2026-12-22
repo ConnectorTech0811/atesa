@@ -298,7 +298,14 @@ export interface LinhaFaturamento {
   pl_diurno: number;
   pl_noturno: number;
   hora_excedente: number;
+  /** Hora excedente 100% lançada pela Supervisão (h). */
+  hora_excedente_100?: number;
   ad_noturno: number;
+  /** Status da aba Ajuste no período (dias). */
+  dias_dsr?: number;
+  dias_folga?: number;
+  dias_nao_exerceu?: number;
+  dias_licenca?: number;
   /** Problemas de jornada que impedem conferir o item (viram divergência no processo) */
   inconsistencias: OcorrenciaJornada[];
   /** Informações da apuração que não bloqueiam (ex.: refeição não registrada) */
@@ -332,6 +339,10 @@ export interface RegrasApuracao {
   arredondamento_minutos: 0 | 5 | 10 | 15 | 30;
   pausa_nao_registrada: 'descontar_parametro' | 'nao_descontar';
   plantao_sem_batida_gera_falta: boolean;
+  /** Valores da planilha de faturamento: adicional noturno (%) — padrão 20, alguns clientes 30. */
+  percentual_adicional_noturno: number;
+  /** D.A.R. também sobre o VT (alguns clientes). */
+  dar_inclui_vt: boolean;
   /** Cliente da regra; sem regra própria, vêm os valores do padrão do sistema. */
   empresa_id?: number | null;
   personalizadas?: boolean;
@@ -527,7 +538,8 @@ export type StatusProcessoFaturamento = 'aberto' | 'apurado' | 'aprovado' | 'rej
 export type StatusItemFaturamento = 'pendente' | 'conferido' | 'divergente';
 
 export const CAMPOS_AJUSTAVEIS_FATURAMENTO = [
-  'dias_mes_fechado', 'dias_trabalhados', 'total_horas', 'horas_falta', 'pl_diurno', 'pl_noturno', 'hora_excedente', 'ad_noturno',
+  'dias_mes_fechado', 'dias_trabalhados', 'total_horas', 'horas_falta', 'pl_diurno', 'pl_noturno', 'hora_excedente', 'hora_excedente_100', 'ad_noturno',
+  'dias_dsr', 'dias_folga', 'dias_nao_exerceu', 'dias_licenca',
   'bonificacao', 'desc_refeicao', 'desc_estacionamento', 'desc_farmacia', 'reembolso',
 ] as const;
 export type CampoAjustavelFaturamento = (typeof CAMPOS_AJUSTAVEIS_FATURAMENTO)[number];

@@ -1438,6 +1438,31 @@ export async function gerarPlanilhaFaturamento({ empresaId, competencia }) {
     );
   }
 
+  // Status lançados na aba Ajuste do Monitoramento (regra da ATESA, 2026-12-22):
+  //  DSR e Folga entram no fechamento e nos valores; "Não exerceu atividade" (falta) e licenças
+  //  aparecem só como contagem (não geram valor nem desconto).
+  let ajustesDia = [];
+  if (candIds.length) {
+    [ajustesDia] = await pool.query(
+      `SELECT candidato_id, data, status FROM supervisao_ajustes_dia WHERE candidato_id IN (?) AND data BETWEEN ? AND ?`,
+      [candIds, per.inicio, per.fim]
+    ).catch(() => [[]]);
+  }
+  const statusPorAlocacao = new Map(); // alocacao_id → { dsr, folga, nao_exerceu, licenca }
+  for (const aj of ajustesDia) {
+    const data = iso(aj.data);
+    const doCand = alocacoes.filter((a) => a.candidato_id === aj.candidato_id);
+    const ativa = doCand.find((a) => !a.sem_alocacao
+      && (!a.data_inicio || iso(a.data_inicio) <= data) && (!a.data_fim || iso(a.data_fim) >= data)) || (doCand.length === 1 ? doCand[0] : null);
+    if (!ativa) continue;
+    const c = statusPorAlocacao.get(ativa.id) || { dsr: 0, folga: 0, nao_exerceu: 0, licenca: 0 };
+    if (aj.status === 'dsr') c.dsr += 1;
+    else if (aj.status === 'folga') c.folga += 1;
+    else if (aj.status === 'nao_exerceu') c.nao_exerceu += 1;
+    else if (String(aj.status).startsWith('licenca')) c.licenca += 1;
+    statusPorAlocacao.set(ativa.id, c);
+  }
+
   // Regra de apuração do próprio cliente (ou o padrão do sistema, se ele não tiver uma)
   const regras = await obterRegrasApuracao(emp);
   const resumos = apurarAlocacoes({
@@ -1496,7 +1521,12 @@ export async function gerarPlanilhaFaturamento({ empresaId, competencia }) {
       pl_diurno: r.pl_diurno,
       pl_noturno: r.pl_noturno,
       hora_excedente: r2((r.minutos_extra + r.minutos_extra_manual) / 60),
+      hora_excedente_100: r2(r.minutos_extra_100_manual / 60),
       ad_noturno: r2((r.minutos_ad_noturno + r.minutos_ad_noturno_manual) / 60),
+      dias_dsr: statusPorAlocacao.get(a.id)?.dsr ?? 0,
+      dias_folga: statusPorAlocacao.get(a.id)?.folga ?? 0,
+      dias_nao_exerceu: statusPorAlocacao.get(a.id)?.nao_exerceu ?? 0,
+      dias_licenca: statusPorAlocacao.get(a.id)?.licenca ?? 0,
       inconsistencias: r.inconsistencias,
       avisos: r.avisos,
       bonificacao: r2((vc ? Number(vc.bonificacao) : 0) + r.bonificacao_sistema),
@@ -1540,7 +1570,12 @@ export async function gerarPlanilhaFaturamento({ empresaId, competencia }) {
       pl_diurno: 0,
       pl_noturno: 0,
       hora_excedente: 0,
+      hora_excedente_100: 0,
       ad_noturno: 0,
+      dias_dsr: 0,
+      dias_folga: 0,
+      dias_nao_exerceu: 0,
+      dias_licenca: 0,
       inconsistencias: [],
       avisos: [],
       bonificacao: r2(v.bonificacao),

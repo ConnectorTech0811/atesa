@@ -269,6 +269,13 @@ export function importarRemuneracoesESocial(competencia: string, linhas: LinhaIm
   );
 }
 
+/** Remunerações a partir dos repasses pagos no Financeiro (bruto = rubricas 1xxx da apuração do faturamento). */
+export function gerarRemuneracoesDoFinanceiro(competencia: string) {
+  return apiPost<{ geradas: number; ignorados: { nome: string; motivo: string }[]; aguardando_pagamento: { nome: string; codigo: string; situacao: string }[] }>(
+    `${BASE}/competencias/${competencia}/remuneracoes/gerar-do-financeiro`, {}
+  );
+}
+
 export function removerRemuneracaoESocial(competencia: string, candidatoId: number) {
   return apiDelete<{ ok: boolean }>(`${BASE}/competencias/${competencia}/remuneracoes/${candidatoId}`);
 }

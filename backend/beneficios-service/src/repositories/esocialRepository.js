@@ -712,3 +712,48 @@ export async function comTrava(nome, fn) {
     conn.release();
   }
 }
+
+// ── Remunerações a partir do Financeiro (repasse pela apuração do faturamento, 2026-12-22) ──
+export async function repassesPagosDaCompetencia(competencia) {
+  try {
+    const [linhas] = await pool.query(
+      `SELECT p.id, p.codigo, p.candidato_id, c.nome, p.valor_liquido, DATE_FORMAT(p.data_pagamento, '%Y-%m-%d') AS data_pagamento,
+              COALESCE(SUM(CASE WHEN l.tipo = 'credito' AND l.rubrica LIKE '1%' THEN l.valor END), 0) AS bruto,
+              COALESCE(SUM(CASE WHEN l.tipo = 'debito' AND l.categoria = 'inss' THEN l.valor END), 0) AS inss,
+              COALESCE(SUM(CASE WHEN l.tipo = 'debito' AND l.categoria = 'irrf' THEN l.valor END), 0) AS irrf
+         FROM cooperado_pagamentos p
+         JOIN ra_candidatos c ON c.id = p.candidato_id
+         LEFT JOIN cooperado_lancamentos l ON l.pagamento_id = p.id AND l.situacao <> 'cancelado'
+        WHERE p.competencia = ? AND p.tipo = 'repasse' AND p.situacao = 'pago'
+        GROUP BY p.id, p.codigo, p.candidato_id, c.nome, p.valor_liquido, p.data_pagamento`,
+      [competencia]
+    );
+    // Um cooperado pode ter mais de um pagamento na competência: soma tudo
+    const porCand = new Map();
+    for (const l of linhas) {
+      const a = porCand.get(l.candidato_id) || { candidato_id: l.candidato_id, nome: l.nome, bruto: 0, inss: 0, irrf: 0, liquido: 0, data_pagamento: l.data_pagamento };
+      a.bruto += Number(l.bruto); a.inss += Number(l.inss); a.irrf += Number(l.irrf); a.liquido += Number(l.valor_liquido);
+      if (l.data_pagamento > a.data_pagamento) a.data_pagamento = l.data_pagamento;
+      porCand.set(l.candidato_id, a);
+    }
+    const r2 = (n) => Math.round(n * 100) / 100;
+    return [...porCand.values()].map((a) => ({ ...a, bruto: r2(a.bruto), inss: r2(a.inss), irrf: r2(a.irrf), liquido: r2(a.liquido) }));
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE' || err?.code === 'ER_BAD_FIELD_ERROR') return [];
+    throw err;
+  }
+}
+
+export async function repassesNaoPagosDaCompetencia(competencia) {
+  try {
+    const [linhas] = await pool.query(
+      `SELECT p.codigo, p.situacao, c.nome FROM cooperado_pagamentos p JOIN ra_candidatos c ON c.id = p.candidato_id
+        WHERE p.competencia = ? AND p.tipo = 'repasse' AND p.situacao NOT IN ('pago', 'cancelado') ORDER BY c.nome`,
+      [competencia]
+    );
+    return linhas;
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') return [];
+    throw err;
+  }
+}

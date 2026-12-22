@@ -67,7 +67,7 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
   const [apontamentoParaObs, setApontamentoParaObs] = useState<ApontamentoDetalhado | null>(null);
   const [modalComplementoAberto, setModalComplementoAberto] = useState(false);
   const [tipoComplementoPredefinido, setTipoComplementoPredefinido] = useState<
-    'hora_adicional' | 'hora_extra' | 'adicional_noturno' | 'desconto' | 'bonificacao'
+    'hora_adicional' | 'hora_extra' | 'hora_excedente_100' | 'adicional_noturno' | 'desconto' | 'bonificacao'
   >('hora_adicional');
   const [modalAlteracaoOperacaoAberto, setModalAlteracaoOperacaoAberto] = useState(false);
   const [modalSubstituicaoAberto, setModalSubstituicaoAberto] = useState(false);
@@ -94,7 +94,7 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
     carregarDados();
   }, [candidatoId, dataInicio, dataFim]);
 
-  const abrirLancamento = (tipo: 'hora_adicional' | 'hora_extra' | 'adicional_noturno' | 'desconto' | 'bonificacao') => {
+  const abrirLancamento = (tipo: 'hora_adicional' | 'hora_extra' | 'hora_excedente_100' | 'adicional_noturno' | 'desconto' | 'bonificacao') => {
     setTipoComplementoPredefinido(tipo);
     setModalComplementoAberto(true);
   };
@@ -670,6 +670,7 @@ export const MonitoramentoCooperadoDetalhe: React.FC<Props> = ({ candidatoId, on
                     const tipoFormatado = {
                       hora_adicional: 'Horas Excedentes',
                       hora_extra: 'Horas Excedentes',
+                      hora_excedente_100: 'Horas Excedentes 100%',
                       adicional_noturno: 'Adicional Noturno',
                       desconto: 'Desconto de Horas',
                       bonificacao: 'Bonificação',

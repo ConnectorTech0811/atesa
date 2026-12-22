@@ -51,7 +51,7 @@ function novoResumo() {
   return {
     minutos_apontados: 0, minutos_trabalhados: 0, minutos_previstos: 0, minutos_escala: 0,
     minutos_extra: 0, minutos_falta: 0, minutos_noturnos: 0, minutos_ad_noturno: 0,
-    minutos_extra_manual: 0, minutos_ad_noturno_manual: 0, bonificacao_sistema: 0,
+    minutos_extra_manual: 0, minutos_extra_100_manual: 0, minutos_ad_noturno_manual: 0, bonificacao_sistema: 0,
     dias: new Set(), pl_diurno: 0, pl_noturno: 0, jornadas: 0,
     // O que entrou na conta, para conferência na planilha (2026-12-01)
     detalhes: [],
@@ -255,6 +255,8 @@ export function apurarAlocacoes({ alocacoes, todasAlocacoes, apontamentos, escal
         });
       }
     }
+    // Hora excedente 100% (domingos, feriados etc.: lançada pela Supervisão), paga a 2× o valor da hora
+    if (c.tipo === 'hora_excedente_100') r.minutos_extra_100_manual += mins;
     if (c.tipo === 'desconto') r.minutos_extra_manual -= mins;
     if (c.tipo === 'adicional_noturno') r.minutos_ad_noturno_manual += mins;
     if (c.tipo === 'bonificacao') r.bonificacao_sistema += Number(c.valor) || 0;

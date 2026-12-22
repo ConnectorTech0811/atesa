@@ -384,6 +384,8 @@ export interface ItemPrevia {
   nome: string;
   tipo: 'credito' | 'debito';
   categoria: string;
+  /** Rubrica do repasse (1010, 1020, 1021, 2027, 2028, 2034, 3051, 3100, 3500) ou null. */
+  rubrica?: string | null;
   descricao: string;
   valor: number | null;
   situacao: 'novo' | 'requer_confirmacao' | 'regra_pendente' | 'ja_lancado' | 'valor_diferente';

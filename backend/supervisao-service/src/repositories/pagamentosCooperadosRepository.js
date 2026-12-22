@@ -4,9 +4,10 @@
 //   aguardando → (débito de adiantamento ainda não pago)  pendente → reservado (no pagamento)
 //   → liquidado (pagamento confirmado) | cancelado. Correções de liquidados: estorno (lançamento oposto).
 //
-// Fontes reutilizadas: esocial_remuneracoes (bruto/INSS/IRRF importados pelo Benefícios),
-// ra_descontos e ra_cotas_mensais (cadastro de descontos). Nenhuma fórmula é aplicada: descontos em
-// percentual e regras ambíguas ficam como "regra pendente" e não são lançados.
+// Fontes: itens dos processos de faturamento aprovados (valores congelados na aprovação, por rubrica),
+// ra_descontos e ra_cotas_mensais (cadastro de descontos). Regras confirmadas pela ATESA (2026-12-22):
+// descontos % sobre as rubricas que começam com 1; quota-parte = parcela; saldo negativo vira desconto
+// no próximo processo; adiantamento até 30% da remuneração do mês, de uma vez ou parcelado.
 //
 // Fila (cooperado_pagamentos): por padrão o pagamento só é liberado com o recebimento do cliente
 // confirmado (cobranças dos processos de faturamento do cooperado pagas). Exceções: só perfis
@@ -27,7 +28,7 @@ const TIPOS_PIX_COOPERADO = ['cpf', 'email', 'telefone', 'aleatoria']; // ra_dad
 export const PENDENCIAS = {
   sem_dados_bancarios: { excepcionavel: false, texto: 'Sem dados bancários cadastrados.' },
   dados_bancarios_invalidos: { excepcionavel: false, texto: 'Dados bancários inválidos.' },
-  liquido_nao_positivo: { excepcionavel: false, texto: 'Valor líquido zero ou negativo: adie a compensação de algum débito.' },
+  liquido_nao_positivo: { excepcionavel: false, texto: 'Sem valor a pagar: o líquido ficou zero (saldo negativo levado como desconto para o mês seguinte).' },
   bloqueio_pagamento: { excepcionavel: false, texto: 'Cooperado com bloqueio de pagamento ativo.' },
   situacao_cadastral: { excepcionavel: true, texto: 'Cooperado não está ativo no cadastro.' },
   sem_processo_vinculado: { excepcionavel: true, texto: 'Nenhum processo de faturamento aprovado vinculado ao cooperado nesta competência.' },
@@ -62,7 +63,7 @@ export function situacaoRecebimento(processos) {
   return { confirmado: true };
 }
 
-export function calcularPendencias({ cooperado, bloqueiosAtivos, dadosBancarios, liquido, recebimento }) {
+export function calcularPendencias({ cooperado, bloqueiosAtivos, dadosBancarios, liquido, recebimento, temTrabalhoFaturado = false }) {
   const lista = [];
   const add = (codigo, detalhe) => lista.push({ codigo, excepcionavel: PENDENCIAS[codigo].excepcionavel, descricao: detalhe || PENDENCIAS[codigo].texto });
   if (!dadosBancarios) add('sem_dados_bancarios');
@@ -73,7 +74,8 @@ export function calcularPendencias({ cooperado, bloqueiosAtivos, dadosBancarios,
   }
   if (liquido <= 0) add('liquido_nao_positivo');
   if (bloqueiosAtivos.length) add('bloqueio_pagamento', `Bloqueio de pagamento: ${bloqueiosAtivos.map((b) => b.motivo).join(' | ')}`);
-  if (Number(cooperado.status) !== STATUS_ATIVO) {
+  // Inativo/desligado com dias trabalhados faturados: a ATESA paga e depois inativa (2026-12-22)
+  if (Number(cooperado.status) !== STATUS_ATIVO && !temTrabalhoFaturado) {
     add('situacao_cadastral', `Cooperado ${ROTULO_STATUS_CADASTRO[cooperado.status] ?? `status ${cooperado.status}`} no cadastro.`);
   }
   if (!recebimento.confirmado) add(recebimento.codigo, recebimento.detalhe);
@@ -89,56 +91,152 @@ async function lancamentosExistentes(conn, chaves) {
   return new Map(rows.map((r) => [r.chave_origem, r]));
 }
 
-/** Monta a prévia: o que existe nos cadastros para a competência e o que já foi lançado. */
+// Rubricas do repasse (Relação Geral de Repasse da ATESA, 2026-12-22). As que começam com 1 formam a
+// base dos descontos percentuais do cadastro (INSS, seguro de vida, rateio).
+export const RUBRICAS_REPASSE = [
+  { rubrica: '1010', categoria: 'remuneracao', descricao: 'ATO COOPERATIVO', campos: ['remuneracao', 'periculosidade', 'hora_excedente', 'hora_excedente_100', 'dsr_folga'] },
+  { rubrica: '1020', categoria: 'adicional_noturno', descricao: 'ADICIONAL NOTURNO', campos: ['ad_noturno'] },
+  { rubrica: '1021', categoria: 'insalubridade', descricao: 'INSALUBRIDADE', campos: ['insalubridade'] },
+  { rubrica: '2027', categoria: 'auxilio_transporte', descricao: 'AUXILIO TRANSPORTE', campos: ['vt'] },
+  { rubrica: '2028', categoria: 'auxilio_refeicao', descricao: 'AUXILIO REFEIÇAO', campos: ['vr'] },
+  { rubrica: '2034', categoria: 'ajuda_custo', descricao: 'AJUDA DE CUSTO', campos: ['ajuda_custo'] },
+  { rubrica: null, categoria: 'bonificacao', descricao: 'BONIFICAÇÃO', campos: ['bonificacao'] },
+  { rubrica: null, categoria: 'reembolso', descricao: 'REEMBOLSO', campos: ['reembolso'] },
+];
+const DESCONTOS_CLIENTE = [['desc_refeicao', 'Desconto refeição'], ['desc_estacionamento', 'Desconto estacionamento'], ['desc_farmacia', 'Desconto farmácia']];
+export const RUBRICA_RATEIO = '3051';
+export const RUBRICA_INSS = '3100';
+export const RUBRICA_IRRF = '3500';
+const ehBaseDescontos = (rubrica) => String(rubrica || '').startsWith('1');
+
+/** Créditos e débitos de um item de faturamento aprovado (valores congelados na aprovação). */
+export function lancamentosDoItemFaturamento(item, valores) {
+  const lista = [];
+  for (const r of RUBRICAS_REPASSE) {
+    const valor = r2(r.campos.reduce((s, c) => s + (Number(valores[c]) || 0), 0));
+    if (valor > 0) lista.push({ tipo: 'credito', categoria: r.categoria, rubrica: r.rubrica, descricao: r.descricao, valor, chave: `fat:${item.processo_id}:${item.chave_item}:${r.categoria}` });
+  }
+  for (const [campo, rotulo] of DESCONTOS_CLIENTE) {
+    const valor = r2(valores[campo]);
+    if (valor > 0) lista.push({ tipo: 'debito', categoria: 'desconto_cliente', rubrica: null, descricao: rotulo, valor, chave: `fat:${item.processo_id}:${item.chave_item}:${campo}` });
+  }
+  return lista;
+}
+
+/**
+ * Prévia: o que a competência gera para cada cooperado e o que já foi lançado.
+ * Fonte do bruto (ATESA, 2026-12-22): a apuração do faturamento — itens dos processos APROVADOS da
+ * competência, com os valores em R$ congelados na aprovação, separados por rubrica. Remuneração
+ * importada do eSocial só vale para quem não tem faturamento aprovado (legado) e, no IRRF, como
+ * referência a confirmar (o sistema não calcula IRRF).
+ */
 export async function previaLancamentos(competencia, conn = pool) {
   await garantirEstruturaPagamentos();
   exigirCompetencia(competencia);
   const itens = [];
   const avisos = [];
   const add = (i) => itens.push(i);
+  const nomes = new Map();
+  const baseDescontos = new Map(); // candidato → soma das rubricas 1xxx na competência
 
+  // 1) Faturamento aprovado
+  let fat = [];
+  try {
+    [fat] = await conn.query(
+      `SELECT i.id, i.processo_id, i.chave_item, i.candidato_id, i.valores_json, p.codigo, e.nome_empresa, c.nome
+         FROM faturamento_itens i
+         JOIN faturamento_processos p ON p.id = i.processo_id
+         JOIN empresas e ON e.id = p.empresa_id
+         JOIN ra_candidatos c ON c.id = i.candidato_id
+        WHERE p.competencia = ? AND p.status = 'aprovado'
+        ORDER BY c.nome, p.codigo`,
+      [competencia]
+    );
+  } catch (err) {
+    if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+  }
+  const semValores = new Set();
+  for (const it of fat) {
+    nomes.set(it.candidato_id, it.nome);
+    let valores = null;
+    try { valores = it.valores_json ? JSON.parse(it.valores_json) : null; } catch { valores = null; }
+    if (!valores) { semValores.add(it.codigo); continue; }
+    const base = { fonte: 'faturamento', candidato_id: it.candidato_id, nome: it.nome, competencia, origem_ref: `faturamento_itens#${it.id}` };
+    for (const l of lancamentosDoItemFaturamento(it, valores)) {
+      add({ ...base, ...l, descricao: `${l.descricao} — ${it.nome_empresa} (${it.codigo})` });
+      if (l.tipo === 'credito' && ehBaseDescontos(l.rubrica)) baseDescontos.set(it.candidato_id, r2((baseDescontos.get(it.candidato_id) || 0) + l.valor));
+    }
+    if (valores.pendencias?.length) avisos.push(`${it.nome} (${it.codigo}): ${valores.pendencias.join(' ')}`);
+  }
+  for (const cod of semValores) avisos.push(`Processo ${cod} foi aprovado antes do cálculo de valores: reabra/reaprove para gerar o repasse.`);
+  if (!fat.length) avisos.push('Nenhum processo de faturamento aprovado para a competência.');
+
+  // 2) Remuneração importada (eSocial): IRRF como referência; bruto só para quem não tem faturamento (legado)
   const [rem] = await conn.query(
     `SELECT r.*, c.nome, c.status FROM esocial_remuneracoes r JOIN ra_candidatos c ON c.id = r.candidato_id WHERE r.competencia = ?`, [competencia]
-  );
-  if (!rem.length) avisos.push('Nenhuma remuneração importada (Benefícios → eSocial) para a competência.');
+  ).catch((err) => { if (err?.code === 'ER_NO_SUCH_TABLE') return [[]]; throw err; });
   for (const r of rem) {
     const base = { fonte: 'esocial_remuneracao', candidato_id: r.candidato_id, nome: r.nome, competencia, origem_ref: `esocial_remuneracoes#${r.id}` };
-    add({ ...base, chave: `esocial:${competencia}:${r.candidato_id}:bruto`, tipo: 'credito', categoria: 'remuneracao', descricao: `Remuneração ${competencia}`, valor: r2(r.valor_bruto) });
-    if (Number(r.valor_inss) > 0) add({ ...base, chave: `esocial:${competencia}:${r.candidato_id}:inss`, tipo: 'debito', categoria: 'inss', descricao: `INSS ${competencia}`, valor: r2(r.valor_inss) });
-    if (Number(r.valor_irrf) > 0) add({ ...base, chave: `esocial:${competencia}:${r.candidato_id}:irrf`, tipo: 'debito', categoria: 'irrf', descricao: `IRRF ${competencia}`, valor: r2(r.valor_irrf) });
-    if (r.valor_liquido !== null && r2(r.valor_liquido) !== r2(r.valor_bruto - r.valor_inss - r.valor_irrf)) {
-      avisos.push(`${r.nome}: líquido importado (${r2(r.valor_liquido)}) difere de bruto − INSS − IRRF (${r2(r.valor_bruto - r.valor_inss - r.valor_irrf)}). Outros descontos já podem estar embutidos; confira para não descontar em dobro.`);
+    if (baseDescontos.has(r.candidato_id) || fat.some((f) => f.candidato_id === r.candidato_id)) {
+      if (Number(r.valor_irrf) > 0) {
+        add({ ...base, chave: `esocial:${competencia}:${r.candidato_id}:irrf`, tipo: 'debito', categoria: 'irrf', rubrica: RUBRICA_IRRF, descricao: `IRRF ${competencia}`, valor: r2(r.valor_irrf),
+          situacao: 'requer_confirmacao', observacao: 'IRRF da remuneração importada; o sistema não calcula IRRF. Confira antes de gerar.' });
+      }
+      continue;
     }
+    nomes.set(r.candidato_id, r.nome);
+    add({ ...base, chave: `esocial:${competencia}:${r.candidato_id}:bruto`, tipo: 'credito', categoria: 'remuneracao', rubrica: '1010', descricao: `Remuneração ${competencia} (importada, sem faturamento aprovado)`, valor: r2(r.valor_bruto),
+      situacao: 'requer_confirmacao', observacao: 'Cooperado sem faturamento aprovado na competência: valor da remuneração importada.' });
+    baseDescontos.set(r.candidato_id, r2(r.valor_bruto));
+    if (Number(r.valor_irrf) > 0) add({ ...base, chave: `esocial:${competencia}:${r.candidato_id}:irrf`, tipo: 'debito', categoria: 'irrf', rubrica: RUBRICA_IRRF, descricao: `IRRF ${competencia}`, valor: r2(r.valor_irrf), situacao: 'requer_confirmacao' });
   }
 
-  // Descontos do cadastro: só para cooperados com remuneração na competência
-  const ids = [...new Set(rem.map((r) => r.candidato_id))];
-  const nomes = new Map(rem.map((r) => [r.candidato_id, r.nome]));
+  // 3) Descontos do cadastro, para quem tem crédito na competência
+  const ids = [...baseDescontos.keys()];
   if (ids.length) {
     const [descs] = await conn.query(`SELECT * FROM ra_descontos WHERE candidato_id IN (?)`, [ids]);
+    const [quotasLancadas] = await conn.query(
+      `SELECT candidato_id, COUNT(*) AS n FROM cooperado_lancamentos
+        WHERE categoria = 'quota_parte' AND situacao <> 'cancelado' AND candidato_id IN (?) AND chave_origem LIKE 'cadastro:quota:%' GROUP BY candidato_id`,
+      [ids]
+    );
+    const quotasPorCand = new Map(quotasLancadas.map((q) => [q.candidato_id, Number(q.n)]));
     for (const d of descs) {
-      const base = { fonte: 'cadastro_descontos', candidato_id: d.candidato_id, nome: nomes.get(d.candidato_id), competencia, origem_ref: `ra_descontos#${d.id}` };
-      for (const [campo, rotulo] of [['inss_percentual', 'INSS'], ['seguro_vida_percentual', 'Seguro de vida'], ['rateio_percentual', 'Rateio']]) {
-        if (Number(d[campo]) > 0) {
-          add({ ...base, chave: `cadastro:${competencia}:${d.candidato_id}:${campo}`, tipo: 'debito', categoria: 'desconto_fixo', descricao: `${rotulo} ${Number(d[campo])}%`, valor: null,
-            situacao: 'regra_pendente', observacao: 'Percentual sem base de cálculo definida pela ATESA (e o INSS já pode vir da remuneração importada).' });
+      const nome = nomes.get(d.candidato_id);
+      const baseCalc = baseDescontos.get(d.candidato_id) || 0;
+      const base = { fonte: 'cadastro_descontos', candidato_id: d.candidato_id, nome, competencia, origem_ref: `ra_descontos#${d.id}` };
+      // Percentuais sobre a remuneração bruta das rubricas que começam com 1 (ATESA, 2026-12-22)
+      for (const [campo, rotulo, categoria, rubrica] of [
+        ['inss_percentual', 'INSS', 'inss', RUBRICA_INSS],
+        ['seguro_vida_percentual', 'Seguro de vida', 'seguro_vida', null],
+        ['rateio_percentual', 'Rateio administrativo', 'rateio', RUBRICA_RATEIO],
+      ]) {
+        const pct = Number(d[campo]);
+        if (pct > 0 && baseCalc > 0) {
+          add({ ...base, chave: `cadastro:${competencia}:${d.candidato_id}:${campo}`, tipo: 'debito', categoria, rubrica,
+            descricao: `${rotulo} ${pct.toLocaleString('pt-BR')}% sobre R$ ${baseCalc.toFixed(2)}`, valor: r2(baseCalc * pct / 100) });
         }
       }
+      // Quota-parte: o valor cadastrado é a PARCELA, descontada quando o cooperado é faturado e entra no pagamento
       if (Number(d.quota_parte_valor) > 0) {
-        add({ ...base, chave: `cadastro:quota:${d.candidato_id}`, tipo: 'debito', categoria: 'quota_parte', descricao: 'Quota-parte',
-          valor: r2(d.quota_parte_valor), situacao: 'regra_pendente',
-          observacao: Number(d.quota_parcelada) ? `Parcelada (${d.quota_cotas_pagas}/${d.quota_total_cotas ?? '?'}): não está definido se o valor cadastrado é total ou por parcela.` : 'Não está definido quando a quota-parte é descontada.' });
+        const feitas = Number(d.quota_cotas_pagas || 0) + (quotasPorCand.get(d.candidato_id) || 0);
+        const total = d.quota_total_cotas ? Number(d.quota_total_cotas) : null;
+        if (total === null || feitas < total) {
+          add({ ...base, chave: `cadastro:quota:${d.candidato_id}:${competencia}`, tipo: 'debito', categoria: 'quota_parte', rubrica: null,
+            descricao: `Quota-parte (parcela ${feitas + 1}${total ? `/${total}` : ''})`, valor: r2(d.quota_parte_valor) });
+        }
       }
+      // "Outros descontos": depende do desconto (ATESA) — confirmados a cada competência
       if (Number(d.outras_valor) > 0) {
         add({ ...base, chave: `cadastro:${competencia}:${d.candidato_id}:outras`, tipo: 'debito', categoria: 'desconto_fixo', descricao: d.outras_descricao || 'Outros descontos',
-          valor: r2(d.outras_valor), situacao: 'requer_confirmacao', observacao: 'Desconto fixo do cadastro: confirme se é mensal.' });
+          valor: r2(d.outras_valor), situacao: 'requer_confirmacao', observacao: 'Desconto do cadastro: confirme se vale nesta competência (mensal ou pontual).' });
       }
       let outros = [];
-      try { outros = JSON.parse(d.outros_descontos || '[]'); } catch { avisos.push(`${nomes.get(d.candidato_id)}: lista de outros descontos ilegível no cadastro.`); }
+      try { outros = JSON.parse(d.outros_descontos || '[]'); } catch { avisos.push(`${nome}: lista de outros descontos ilegível no cadastro.`); }
       outros.forEach((o, i) => {
         if (Number(o?.valor) > 0) {
           add({ ...base, chave: `cadastro:${competencia}:${d.candidato_id}:outros:${i}:${String(o.descricao || '').slice(0, 30)}`, tipo: 'debito', categoria: 'desconto_fixo',
-            descricao: o.descricao || 'Desconto', valor: r2(o.valor), situacao: 'requer_confirmacao', observacao: 'Desconto fixo do cadastro: confirme se é mensal.' });
+            descricao: o.descricao || 'Desconto', valor: r2(o.valor), situacao: 'requer_confirmacao', observacao: 'Desconto do cadastro: confirme se vale nesta competência (mensal ou pontual).' });
         }
       });
     }
@@ -172,7 +270,7 @@ export async function previaLancamentos(competencia, conn = pool) {
     if (ex) {
       i.lancamento_id = ex.id;
       i.situacao = i.valor !== null && r2(ex.valor) !== i.valor ? 'valor_diferente' : 'ja_lancado';
-      if (i.situacao === 'valor_diferente') i.observacao = `Já lançado com R$ ${r2(ex.valor).toFixed(2)}; o cadastro hoje indica R$ ${i.valor.toFixed(2)}. Cancele o lançamento (se ainda pendente) para relançar.`;
+      if (i.situacao === 'valor_diferente') i.observacao = `Já lançado com R$ ${r2(ex.valor).toFixed(2)}; hoje o cálculo indica R$ ${i.valor.toFixed(2)}. Cancele o lançamento (se ainda pendente) para relançar.`;
     } else if (!i.situacao) i.situacao = 'novo';
   }
   return { competencia, itens, avisos };
@@ -181,10 +279,10 @@ export async function previaLancamentos(competencia, conn = pool) {
 async function inserirLancamento(conn, l, usuario) {
   try {
     const [res] = await conn.query(
-      `INSERT INTO cooperado_lancamentos (candidato_id, tipo, categoria, origem, origem_ref, chave_origem, chave_ativa, competencia, compensar_a_partir, descricao, valor,
+      `INSERT INTO cooperado_lancamentos (candidato_id, tipo, categoria, rubrica, origem, origem_ref, chave_origem, chave_ativa, competencia, compensar_a_partir, descricao, valor,
                                           situacao, pagamento_id, adiantamento_pagamento_id, estorno_de_id, motivo, criado_por_id, criado_por_nome)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [l.candidato_id, l.tipo, l.categoria, l.origem, l.origem_ref ?? null, l.chave ?? null, l.chave ?? null, l.competencia, l.compensar_a_partir ?? null,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [l.candidato_id, l.tipo, l.categoria, l.rubrica ?? null, l.origem, l.origem_ref ?? null, l.chave ?? null, l.chave ?? null, l.competencia, l.compensar_a_partir ?? null,
         String(l.descricao).slice(0, 255), r2(l.valor), l.situacao ?? 'pendente', l.pagamento_id ?? null, l.adiantamento_pagamento_id ?? null,
         l.estorno_de_id ?? null, l.motivo ?? null, usuario.id ?? null, usuario.nome ?? null]
     );
@@ -212,7 +310,7 @@ export async function confirmarLancamentos(competencia, { chaves } = {}, usuario
       if (!selecionadas.has(i.chave)) continue;
       selecionadas.delete(i.chave);
       if (!['novo', 'requer_confirmacao'].includes(i.situacao)) { recusados.push({ chave: i.chave, motivo: i.situacao }); continue; }
-      const origem = i.fonte === 'esocial_remuneracao' ? 'esocial_remuneracao' : i.fonte === 'cota_mensal' ? 'cota_mensal' : 'cadastro_descontos';
+      const origem = { esocial_remuneracao: 'esocial_remuneracao', cota_mensal: 'cota_mensal', faturamento: 'faturamento' }[i.fonte] ?? 'cadastro_descontos';
       await inserirLancamento(conn, { ...i, origem, situacao: 'pendente', motivo: i.situacao === 'requer_confirmacao' ? 'Desconto do cadastro confirmado pelo usuário na geração.' : null }, usuario);
       criados++;
     }
@@ -390,14 +488,26 @@ export function codigoPagamento(competencia, id) {
 
 async function processosDoPagamento(conn, pagamento, lancamentos) {
   if (pagamento.tipo !== 'repasse') return [];
+  // Créditos do faturamento: os processos dos próprios itens; remuneração importada (legado): os da competência
+  const itensFat = [...new Set(lancamentos.filter((l) => l.tipo === 'credito' && l.origem === 'faturamento' && String(l.origem_ref).startsWith('faturamento_itens#'))
+    .map((l) => Number(String(l.origem_ref).split('#')[1])))];
   const comps = [...new Set(lancamentos.filter((l) => l.tipo === 'credito' && l.origem === 'esocial_remuneracao').map((l) => l.competencia))];
-  if (!comps.length) return [];
-  const [procs] = await conn.query(
-    `SELECT DISTINCT p.id, p.codigo, p.competencia FROM faturamento_processos p
-       JOIN faturamento_itens i ON i.processo_id = p.id
-      WHERE p.status = 'aprovado' AND i.candidato_id = ? AND p.competencia IN (?)`,
-    [pagamento.candidato_id, comps]
-  );
+  const procs = [];
+  if (itensFat.length) {
+    const [r] = await conn.query(
+      `SELECT DISTINCT p.id, p.codigo, p.competencia FROM faturamento_processos p JOIN faturamento_itens i ON i.processo_id = p.id WHERE i.id IN (?)`, [itensFat]
+    );
+    procs.push(...r);
+  }
+  if (comps.length) {
+    const [r] = await conn.query(
+      `SELECT DISTINCT p.id, p.codigo, p.competencia FROM faturamento_processos p
+         JOIN faturamento_itens i ON i.processo_id = p.id
+        WHERE p.status = 'aprovado' AND i.candidato_id = ? AND p.competencia IN (?)`,
+      [pagamento.candidato_id, comps]
+    );
+    for (const x of r) if (!procs.some((y) => y.id === x.id)) procs.push(x);
+  }
   if (!procs.length) return [];
   const [cobs] = await conn.query(`SELECT processo_id, codigo, status FROM faturamento_cobrancas WHERE processo_id IN (?)`, [procs.map((p) => p.id)]);
   return procs.map((p) => ({ ...p, cobrancas: cobs.filter((c) => c.processo_id === p.id) }));
@@ -414,7 +524,8 @@ export async function recalcularPagamento(conn, pagamentoId, usuario) {
   const tot = totalizar(lancs);
   const processos = await processosDoPagamento(conn, p, lancs);
   const recebimento = situacaoRecebimento(processos);
-  const pendencias = calcularPendencias({ cooperado: coop, bloqueiosAtivos: bloqueios, dadosBancarios: banco, liquido: tot.liquido, recebimento });
+  const temTrabalhoFaturado = lancs.some((l) => l.tipo === 'credito' && l.origem === 'faturamento');
+  const pendencias = calcularPendencias({ cooperado: coop, bloqueiosAtivos: bloqueios, dadosBancarios: banco, liquido: tot.liquido, recebimento, temTrabalhoFaturado });
   // Inativo, desligado ou bloqueado: valores preservados e pagamento retido
   const reter = pendencias.some((x) => ['situacao_cadastral', 'bloqueio_pagamento'].includes(x.codigo));
   // Dados bancários em ordem: a solicitação ao setor responsável se encerra sozinha
@@ -441,6 +552,31 @@ async function reservarLancamentos(conn, pagamento, competencia) {
     [pagamento.id, pagamento.candidato_id, competencia, competencia]
   );
   return res.affectedRows;
+}
+
+export function proximaCompetencia(c) {
+  const [a, m] = c.split('-').map(Number);
+  return m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Saldo negativo (ATESA, 2026-12-22): "o valor negativo automaticamente gera um desconto no próximo
+ * processo de recebimento". Zera o pagamento com um crédito de transferência e lança o débito no mês seguinte.
+ */
+async function transferirSaldoNegativo(conn, pagamento, competencia, usuario) {
+  const valor = r2(Math.abs(Number(pagamento.valor_liquido)));
+  const prox = proximaCompetencia(competencia);
+  await inserirLancamento(conn, {
+    candidato_id: pagamento.candidato_id, tipo: 'credito', categoria: 'saldo_transferido', origem: 'saldo_negativo', origem_ref: `cooperado_pagamentos#${pagamento.id}`,
+    chave: `saldo:${pagamento.id}:${competencia}:transferido`, competencia, descricao: `Saldo negativo levado para ${prox}`, valor,
+    situacao: 'reservado', pagamento_id: pagamento.id, motivo: 'Débitos maiores que os créditos na competência.',
+  }, usuario);
+  await inserirLancamento(conn, {
+    candidato_id: pagamento.candidato_id, tipo: 'debito', categoria: 'saldo_anterior', origem: 'saldo_negativo', origem_ref: `cooperado_pagamentos#${pagamento.id}`,
+    chave: `saldo:${pagamento.id}:${competencia}:desconto`, competencia: prox, compensar_a_partir: prox, descricao: `Saldo negativo de ${competencia} (${pagamento.codigo})`, valor,
+    situacao: 'pendente', motivo: 'Débitos maiores que os créditos na competência anterior.',
+  }, usuario);
+  return recalcularPagamento(conn, pagamento.id, usuario);
 }
 
 export async function montarFila(competencia, usuario) {
@@ -479,7 +615,11 @@ export async function montarFila(competencia, usuario) {
       } else atualizados++;
       const n = await reservarLancamentos(conn, p, competencia);
       if (n) await auditarFin(conn, usuario, { entidade: 'pagamento', entidadeId: p.id, acao: 'lancamentos_incluidos', novo: { quantidade: n } });
-      await recalcularPagamento(conn, p.id, usuario);
+      const rec = await recalcularPagamento(conn, p.id, usuario);
+      if (rec && Number(rec.valor_liquido) < 0) {
+        await transferirSaldoNegativo(conn, rec, competencia, usuario);
+        avisos.push(`${rec.codigo}: débitos maiores que os créditos; R$ ${Math.abs(Number(rec.valor_liquido)).toFixed(2)} viraram desconto em ${proximaCompetencia(competencia)}.`);
+      }
     }
     return { ok: true, criados, atualizados, avisos };
   });
@@ -839,7 +979,23 @@ export async function solicitarDadosBancarios(pagamentoId, { mensagem } = {}, us
 }
 
 // ── Adiantamentos ───────────────────────────────────────────────────────────
-export async function registrarAdiantamento(dados, usuario) {
+export const LIMITE_ADIANTAMENTO_PERCENTUAL = 30; // da remuneração do mês (ATESA, 2026-12-22)
+
+/**
+ * Remuneração de referência para o limite do adiantamento: rubricas 1xxx já lançadas na competência
+ * ou, sem elas, a última competência com remuneração lançada.
+ */
+async function remuneracaoReferencia(conn, candidatoId, competencia) {
+  const [rows] = await conn.query(
+    `SELECT competencia, SUM(valor) AS total FROM cooperado_lancamentos
+      WHERE candidato_id = ? AND tipo = 'credito' AND situacao <> 'cancelado' AND rubrica LIKE '1%' AND competencia <= ?
+      GROUP BY competencia ORDER BY competencia DESC LIMIT 1`,
+    [candidatoId, competencia]
+  );
+  return rows[0] ? { competencia: rows[0].competencia, valor: r2(rows[0].total) } : null;
+}
+
+export async function registrarAdiantamento(dados, usuario, { podeExcecao = false } = {}) {
   await garantirEstruturaPagamentos();
   const candidatoId = Number(dados.candidatoId);
   const competencia = exigirCompetencia(dados.competencia);
@@ -849,9 +1005,28 @@ export async function registrarAdiantamento(dados, usuario) {
   if (valor === null || Number.isNaN(valor) || valor <= 0) throw erro(400, 'Informe o valor do adiantamento.');
   const motivo = texto(dados.motivo, 2000);
   if (!motivo) throw erro(400, 'Informe o motivo / solicitação do adiantamento.');
+  // Desconto de uma vez ou parcelado (os dois casos existem na ATESA)
+  const parcelas = Math.trunc(Number(dados.parcelas ?? 1));
+  if (!Number.isFinite(parcelas) || parcelas < 1 || parcelas > 12) throw erro(400, 'Parcelas do desconto: de 1 a 12.');
   return emTransacao(async (conn) => {
     const [[c]] = await conn.query(`SELECT id, nome FROM ra_candidatos WHERE id = ?`, [candidatoId]);
     if (!c) throw erro(404, 'Cooperado não encontrado.');
+    // Limite: 30% da remuneração no mês. Acima disso, ou sem remuneração de referência, só com a
+    // permissão de exceção (gestor financeiro / diretoria administrativa) e justificativa.
+    const ref = await remuneracaoReferencia(conn, c.id, competencia);
+    const limite = ref ? r2(ref.valor * LIMITE_ADIANTAMENTO_PERCENTUAL / 100) : 0;
+    const [[ja]] = await conn.query(
+      `SELECT COALESCE(SUM(valor), 0) AS total FROM cooperado_lancamentos
+        WHERE candidato_id = ? AND categoria = 'adiantamento' AND tipo = 'credito' AND competencia = ? AND situacao <> 'cancelado'`,
+      [c.id, competencia]
+    );
+    const totalMes = r2(Number(ja.total) + valor);
+    if (!ref || totalMes > limite) {
+      const porque = ref
+        ? `R$ ${totalMes.toFixed(2)} no mês passa do limite de ${LIMITE_ADIANTAMENTO_PERCENTUAL}% da remuneração (R$ ${limite.toFixed(2)} de R$ ${ref.valor.toFixed(2)} em ${ref.competencia})`
+        : 'cooperado sem remuneração lançada para calcular o limite de 30%';
+      if (!podeExcecao || !dados.excecao) throw erro(409, `Adiantamento acima do permitido: ${porque}. Só com autorização (exceção) do gestor financeiro ou da diretoria administrativa.`);
+    }
     const chave = `${c.id}|${competencia}|adiantamento`;
     let res;
     try {
@@ -871,11 +1046,23 @@ export async function registrarAdiantamento(dados, usuario) {
       candidato_id: c.id, tipo: 'credito', categoria: 'adiantamento', origem: 'adiantamento', origem_ref: `cooperado_pagamentos#${pagamentoId}`,
       chave: `adiantamento:${pagamentoId}:credito`, competencia, descricao: `Adiantamento ${competencia}`, valor, situacao: 'reservado', pagamento_id: pagamentoId, motivo,
     }, usuario);
-    await inserirLancamento(conn, {
-      candidato_id: c.id, tipo: 'debito', categoria: 'compensacao_adiantamento', origem: 'adiantamento', origem_ref: `cooperado_pagamentos#${pagamentoId}`,
-      chave: `adiantamento:${pagamentoId}:compensacao`, competencia, compensar_a_partir: compensar, descricao: `Compensação do adiantamento ${codigo}`, valor,
-      situacao: 'aguardando', adiantamento_pagamento_id: pagamentoId, motivo,
-    }, usuario);
+    // Compensação: uma parcela por competência a partir de "compensar a partir de"
+    const valorParcela = r2(valor / parcelas);
+    let comp = compensar;
+    for (let i = 1; i <= parcelas; i++) {
+      const v = i === parcelas ? r2(valor - valorParcela * (parcelas - 1)) : valorParcela;
+      await inserirLancamento(conn, {
+        candidato_id: c.id, tipo: 'debito', categoria: 'compensacao_adiantamento', origem: 'adiantamento', origem_ref: `cooperado_pagamentos#${pagamentoId}`,
+        chave: parcelas === 1 ? `adiantamento:${pagamentoId}:compensacao` : `adiantamento:${pagamentoId}:compensacao:${i}`,
+        competencia, compensar_a_partir: comp,
+        descricao: parcelas === 1 ? `Compensação do adiantamento ${codigo}` : `Compensação do adiantamento ${codigo} (${i}/${parcelas})`, valor: v,
+        situacao: 'aguardando', adiantamento_pagamento_id: pagamentoId, motivo,
+      }, usuario);
+      comp = proximaCompetencia(comp);
+    }
+    if (dados.excecao) {
+      await auditarFin(conn, usuario, { entidade: 'pagamento', entidadeId: pagamentoId, acao: 'excecao_limite_adiantamento', novo: { valor: r2(valor), limite }, motivo });
+    }
     await recalcularPagamento(conn, pagamentoId, usuario);
     return { ok: true, id: pagamentoId, codigo };
   });

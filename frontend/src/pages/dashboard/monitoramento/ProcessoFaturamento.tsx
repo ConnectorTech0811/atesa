@@ -62,7 +62,12 @@ const ROTULO_CAMPO: Record<CampoApuracao, string> = {
   pl_diurno: 'PL diurno',
   pl_noturno: 'PL noturno',
   hora_excedente: 'Hora excedente',
+  hora_excedente_100: 'Hora exc. 100%',
   ad_noturno: 'Ad. noturno (h)',
+  dias_dsr: 'DSR (dias)',
+  dias_folga: 'Folga (dias)',
+  dias_nao_exerceu: 'Não exerceu (dias)',
+  dias_licenca: 'Licença (dias)',
   bonificacao: 'Bonificação',
   desc_refeicao: 'Desc. refeição',
   desc_estacionamento: 'Desc. estacionamento',
@@ -72,7 +77,7 @@ const ROTULO_CAMPO: Record<CampoApuracao, string> = {
 const CAMPOS_MOEDA: CampoApuracao[] = ['bonificacao', 'desc_refeicao', 'desc_estacionamento', 'desc_farmacia', 'reembolso'];
 const COLUNAS_ITEM: CampoApuracao[] = [
   'dias_trabalhados', 'horas_apontadas', 'horas_escala', 'horas_previstas', 'total_horas', 'horas_falta', 'pl_diurno', 'pl_noturno',
-  'hora_excedente', 'ad_noturno', 'bonificacao', 'desc_refeicao', 'desc_estacionamento', 'desc_farmacia', 'reembolso',
+  'hora_excedente', 'hora_excedente_100', 'ad_noturno', 'dias_dsr', 'dias_folga', 'dias_nao_exerceu', 'bonificacao', 'desc_refeicao', 'desc_estacionamento', 'desc_farmacia', 'reembolso',
 ];
 
 const ROTULO_ACAO: Record<string, string> = {

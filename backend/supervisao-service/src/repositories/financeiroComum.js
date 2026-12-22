@@ -641,6 +641,8 @@ export function garantirEstruturaPagamentos() {
         `ALTER TABLE pagamento_lote_itens ADD COLUMN tarifa DECIMAL(8,2) NOT NULL DEFAULT 0`,
         `ALTER TABLE pagamento_lotes ADD COLUMN nsa INT NULL`,
         `ALTER TABLE pagamento_lotes ADD COLUMN arquivo_nome VARCHAR(60) NULL`,
+        // 2026-12-22: repasse pela apuração do faturamento, com a rubrica de cada lançamento
+        `ALTER TABLE cooperado_lancamentos ADD COLUMN rubrica VARCHAR(10) NULL`,
         // Titularidade: o crédito pode ir para conta de terceiro (resposta do cliente em 2026-12-04)
         `ALTER TABLE ra_dados_bancarios ADD COLUMN titular_nome VARCHAR(150) NULL`,
         `ALTER TABLE ra_dados_bancarios ADD COLUMN titular_documento VARCHAR(14) NULL`,
@@ -651,6 +653,17 @@ export function garantirEstruturaPagamentos() {
         } catch (err) {
           if (err?.code !== 'ER_DUP_FIELDNAME' && err?.code !== 'ER_NO_SUCH_TABLE') throw err;
         }
+      }
+      // Categorias e origens do repasse pela apuração do faturamento e do saldo negativo (2026-12-22)
+      const [[cat]] = await pool.query(
+        `SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cooperado_lancamentos' AND COLUMN_NAME = 'categoria'`
+      );
+      if (cat && !String(cat.t).includes('saldo_anterior')) {
+        await pool.query(`ALTER TABLE cooperado_lancamentos
+          MODIFY COLUMN categoria ENUM('remuneracao','inss','irrf','quota_parte','desconto_fixo','cota','adiantamento','compensacao_adiantamento','ajuste','outro',
+            'adicional_noturno','insalubridade','auxilio_transporte','auxilio_refeicao','ajuda_custo','bonificacao','reembolso','desconto_cliente',
+            'rateio','seguro_vida','saldo_anterior','saldo_transferido') NOT NULL,
+          MODIFY COLUMN origem ENUM('esocial_remuneracao','cadastro_descontos','cota_mensal','adiantamento','manual','estorno','faturamento','saldo_negativo') NOT NULL`);
       }
     })().catch((err) => {
       inicializadoPagamentos = null;

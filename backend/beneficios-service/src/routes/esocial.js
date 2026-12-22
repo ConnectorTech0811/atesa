@@ -277,6 +277,15 @@ router.post('/competencias/:competencia/remuneracoes/importar', async (req, res)
   } catch (e) { tratarErro(res, e, 'Erro ao importar remunerações'); }
 });
 
+// Remunerações a partir dos repasses pagos no Financeiro (bruto = rubricas 1xxx da apuração do faturamento)
+router.post('/competencias/:competencia/remuneracoes/gerar-do-financeiro', async (req, res) => {
+  const u = verificarImportacao(req, res); if (!u) return;
+  if (!verificarFolha(req, res) || !validarCompetenciaParam(req, res)) return;
+  try {
+    res.json(await servico.gerarRemuneracoesDoFinanceiro({ competencia: req.params.competencia, usuarioNome: u.nome }));
+  } catch (e) { tratarErro(res, e, 'Erro ao gerar remunerações pelo Financeiro'); }
+});
+
 router.delete('/competencias/:competencia/remuneracoes/:candidatoId', async (req, res) => {
   if (!verificarImportacao(req, res) || !verificarFolha(req, res) || !validarCompetenciaParam(req, res)) return;
   try {

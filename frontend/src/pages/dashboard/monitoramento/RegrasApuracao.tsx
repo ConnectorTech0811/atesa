@@ -38,6 +38,8 @@ const ROTULO_CAMPO: Partial<Record<keyof Regras, string>> = {
   pausa_nao_registrada: 'Pausa não registrada',
   jornada_maxima_horas: 'Entrada sem saída após (h)',
   janela_escala_horas: 'Tolerância para casar com a escala (h)',
+  percentual_adicional_noturno: 'Adicional noturno (%)',
+  dar_inclui_vt: 'D.A.R. inclui VT',
 };
 const valorTexto = (v: unknown) => {
   if (v === null || v === undefined || v === '') return 'sem limite';
@@ -291,6 +293,21 @@ export const RegrasApuracao: React.FC = () => {
                   Hora noturna reduzida (52min30s)
                 </label>
                 <Ajuda>O adicional só é pago nas vagas marcadas com adicional noturno no Parâmetro.</Ajuda>
+              </div>
+              <div className="filter-item">
+                <label htmlFor="ra-pan">Adicional noturno (%)</label>
+                <input id="ra-pan" type="number" min={0} max={100} step={0.01} className="filter-input" value={regras.percentual_adicional_noturno ?? 20} onChange={(e) => upd('percentual_adicional_noturno', Number(e.target.value))} />
+                <Ajuda>Padrão 20%. Alguns clientes pagam 30%. Vale quando a vaga não tem o valor do adicional informado em R$.</Ajuda>
+              </div>
+            </Secao>
+
+            <Secao titulo="Valores do faturamento">
+              <div className="filter-item">
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input type="checkbox" checked={!!regras.dar_inclui_vt} onChange={(e) => upd('dar_inclui_vt', e.target.checked)} />
+                  D.A.R. também sobre o VT
+                </label>
+                <Ajuda>A D.A.R. é calculada sobre os serviços (remuneração + insalubridade + adicional noturno + DSR/folga). Marque para este cliente se ela também incide sobre o VT. Ajuda de custo nunca entra.</Ajuda>
               </div>
             </Secao>
 

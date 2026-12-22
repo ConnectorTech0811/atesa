@@ -11,11 +11,17 @@
 // importados do cliente. As inconsistências de jornada viram divergências automáticas. Valores em R$
 // (preço por hora/plantão, DSR, insalubridade, VR/VT etc.) dependem de regras ainda não confirmadas
 // pela ATESA: os parâmetros da vaga são guardados apenas como referência, sem cálculo.
-// Emissão de NF, cobrança e pagamentos ficam fora deste módulo por enquanto.
+// Na aprovação, os valores em R$ de cada item são calculados com a mesma regra da planilha de
+// faturamento com valores (gerado/calculoValoresFaturamento.js) e congelados em valores_json: é a
+// base do repasse aos cooperados no Financeiro (resposta da ATESA em 2026-12-22: o bruto do repasse
+// vem da apuração do faturamento) e do eSocial.
 import { pool } from '../config/database.js';
 import { gerarPlanilhaFaturamento } from './escalaFaturamentoRepository.js';
 import { TIPOS_INCONSISTENCIA } from './apuracaoFaturamento.js';
 import { exigirCompetenciaAberta } from './periodoFechado.js';
+import { calcularLinhaValores, parametrosDasReferencias } from './gerado/calculoValoresFaturamento.js';
+import { obterReferenciasValores } from './faturamentoValoresRepository.js';
+import { obterRegrasApuracao } from './regrasApuracaoRepository.js';
 
 export const STATUS_PROCESSO = ['aberto', 'apurado', 'aprovado', 'rejeitado', 'cancelado'];
 export const STATUS_ITEM = ['pendente', 'conferido', 'divergente'];
@@ -24,7 +30,8 @@ export const STATUS_ITEM = ['pendente', 'conferido', 'divergente'];
 export const CAMPOS_APURACAO = [
   'dias_mes_fechado', 'dias_trabalhados', 'total_horas', 'horas_apontadas', 'horas_escala',
   'horas_previstas', 'horas_falta', 'horas_noturnas',
-  'pl_diurno', 'pl_noturno', 'hora_excedente', 'ad_noturno',
+  'pl_diurno', 'pl_noturno', 'hora_excedente', 'hora_excedente_100', 'ad_noturno',
+  'dias_dsr', 'dias_folga', 'dias_nao_exerceu', 'dias_licenca',
   'bonificacao', 'desc_refeicao', 'desc_estacionamento', 'desc_farmacia', 'reembolso',
 ];
 // Horas apontadas, da escala, previstas e noturnas brutas são a origem da conferência: não são ajustáveis
@@ -37,6 +44,8 @@ const CAMPOS_PARAMETRO_VAGA = [
   'premio_incentivo', 'valor_vr_dia', 'valor_vt_dia', 'dsr_percentual', 'desconta_pausa', 'desconta_refeicao',
   // Valores (R$) informados na vaga do Parâmetro (2026-12-22), usados na planilha de faturamento com valores
   'valor_insalubridade', 'valor_adicional_noturno', 'valor_dar', 'valor_ajuda_custo',
+  // Jornada da vaga (valor da hora) e unidade (taxa de serviço) para os valores congelados na aprovação
+  'horario', 'unidade_id', 'cargo',
 ];
 
 // Regras que dependem de confirmação da ATESA — exibidas na tela e não aplicadas como definitivas
@@ -191,7 +200,11 @@ export function inicializarTabelasFaturamentoProcesso() {
 
       // Campos da apuração por jornada (2026-10-23)
       for (const col of ['horas_previstas DECIMAL(10,2) NOT NULL DEFAULT 0', 'horas_falta DECIMAL(10,2) NOT NULL DEFAULT 0',
-        'horas_noturnas DECIMAL(10,2) NOT NULL DEFAULT 0', 'avisos_json TEXT NULL']) {
+        'horas_noturnas DECIMAL(10,2) NOT NULL DEFAULT 0', 'avisos_json TEXT NULL',
+        // Hora excedente 100%, status da aba Ajuste e valores (R$) congelados na aprovação (2026-12-22)
+        'hora_excedente_100 DECIMAL(10,2) NOT NULL DEFAULT 0', 'dias_dsr DECIMAL(8,2) NOT NULL DEFAULT 0',
+        'dias_folga DECIMAL(8,2) NOT NULL DEFAULT 0', 'dias_nao_exerceu DECIMAL(8,2) NOT NULL DEFAULT 0',
+        'dias_licenca DECIMAL(8,2) NOT NULL DEFAULT 0', 'valores_json TEXT NULL']) {
         try { await pool.query(`ALTER TABLE faturamento_itens ADD COLUMN ${col}`); } catch { /* coluna já existe */ }
       }
     })().catch((err) => {
@@ -471,8 +484,10 @@ export async function obterProcesso(id) {
     try { parametros = it.parametros_vaga ? JSON.parse(it.parametros_vaga) : null; } catch { parametros = null; }
     let avisos = [];
     try { avisos = it.avisos_json ? JSON.parse(it.avisos_json) : []; } catch { avisos = []; }
-    const { avisos_json: _a, ...resto } = it;
-    return { ...resto, parametros_vaga: parametros, avisos, ajustes: aj, valores_finais: aplicarAjustes(it, aj) };
+    let valores = null;
+    try { valores = it.valores_json ? JSON.parse(it.valores_json) : null; } catch { valores = null; }
+    const { avisos_json: _a, valores_json: _v, ...resto } = it;
+    return { ...resto, parametros_vaga: parametros, avisos, ajustes: aj, valores_finais: aplicarAjustes(it, aj), valores };
   });
   const abertas = divergencias.filter((d) => d.status === 'aberta').length;
 
@@ -715,6 +730,32 @@ export async function resolverDivergencia(id, divergenciaId, { status, resolucao
 }
 
 // ── Aprovação / rejeição / cancelamento ─────────────────────────────────────
+// Campos em R$ guardados por item na aprovação
+const CAMPOS_VALORES = [
+  'unidade', 'quantidade', 'valor_unitario', 'valor_hora', 'remuneracao', 'insalubridade', 'periculosidade', 'ad_noturno',
+  'hora_excedente', 'hora_excedente_100', 'dsr_folga', 'vr', 'vt', 'ajuda_custo', 'total_cooperado', 'servicos_prestados',
+  'prov_dar', 'taxa_adm_percentual', 'taxa_adm', 'nf', 'ret_ir', 'ret_pis', 'ret_cofins', 'ret_iss', 'fatura', 'pendencias',
+];
+
+/** Valores (R$) dos itens do processo pela regra da planilha de faturamento com valores. */
+export async function calcularValoresItens(processo, itens) {
+  const ref = await obterReferenciasValores(processo.empresa_id);
+  const regras = await obterRegrasApuracao(processo.empresa_id);
+  const params = parametrosDasReferencias(ref, { taxaAdmPadrao: null, issPercentual: ref.aliquotas.iss.percentual }, regras);
+  const vagas = new Map(ref.vagas.map((v) => [Number(v.id), v]));
+  return itens.map((it) => {
+    const finais = it.valores_finais || aplicarAjustes(it, it.ajustes || []);
+    const linha = { ...it, ...finais, cooperado: it.cooperado_nome, unidade_id: it.unidade_id, vaga_id: it.vaga_id, origem: it.alocacao_id ? 'alocacao' : 'escala' };
+    const v = calcularLinhaValores(linha, it.vaga_id ? vagas.get(Number(it.vaga_id)) ?? null : null, params);
+    return {
+      ...Object.fromEntries(CAMPOS_VALORES.map((c) => [c, v[c] ?? null])),
+      // Valores do cliente (já com os ajustes da conferência): entram no repasse do cooperado
+      bonificacao: r2(finais.bonificacao), reembolso: r2(finais.reembolso),
+      desc_refeicao: r2(finais.desc_refeicao), desc_estacionamento: r2(finais.desc_estacionamento), desc_farmacia: r2(finais.desc_farmacia),
+    };
+  });
+}
+
 export async function aprovarProcesso(id, usuario) {
   await inicializarTabelasFaturamentoProcesso();
   return emTransacao(async (conn) => {
@@ -726,6 +767,15 @@ export async function aprovarProcesso(id, usuario) {
     );
     const imp = impedimentosAprovacao(p, itens, Number(n));
     if (imp.length) throw erro(409, `Não é possível aprovar: ${imp.join(' ')}`);
+
+    // Valores (R$) congelados por item: base do repasse no Financeiro e do eSocial
+    const [completos] = await conn.query(`SELECT * FROM faturamento_itens WHERE processo_id = ?`, [p.id]);
+    const [ajustes] = await conn.query(`SELECT * FROM faturamento_ajustes WHERE processo_id = ?`, [p.id]);
+    const montados = completos.map((it) => ({ ...it, ajustes: ajustes.filter((a) => a.chave_item === it.chave_item) }));
+    const valores = await calcularValoresItens(p, montados);
+    for (let i = 0; i < montados.length; i++) {
+      await conn.query(`UPDATE faturamento_itens SET valores_json = ? WHERE id = ?`, [JSON.stringify(valores[i]), montados[i].id]);
+    }
     await conn.query(
       `UPDATE faturamento_processos SET status = 'aprovado', motivo_status = NULL, aprovado_por_id = ?, aprovado_por_nome = ?, aprovado_em = NOW()
         WHERE id = ?`,

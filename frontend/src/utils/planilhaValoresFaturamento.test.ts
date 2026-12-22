@@ -165,3 +165,43 @@ describe('vaga que recebe por hora (HSM, 2026-12-22)', () => {
     expect(v.ad_noturno).toBe(Math.round((14.3 + insalHora) * 0.2 * 5 * 100) / 100);
   });
 });
+
+describe('regras confirmadas pela ATESA (2026-12-22)', () => {
+  // Valor da hora do plantão de 12 h: (172 + 21,6133) ÷ 12 = 16,1344
+  it('hora excedente 100% = 2× o valor da hora', () => {
+    const v = calcularLinhaValores(linha({ hora_excedente_100: 2 }), vaga(), params());
+    expect(v.hora_excedente_100).toBe(64.54);
+    expect(v.servicos_prestados).toBe(580.84 + 64.54);
+  });
+
+  it('DSR e Folga valem uma unidade (remuneração + insalubridade) cada; falta e licença não geram valor', () => {
+    const v = calcularLinhaValores(linha({ dias_dsr: 1, dias_folga: 1, dias_nao_exerceu: 2, dias_licenca: 3 }), vaga(), params());
+    expect(v.dsr_folga).toBe(387.23); // 2 × 193,6133
+    expect(v.servicos_prestados).toBe(r2(580.84 + 387.23));
+    expect(v.prov_dar).toBe(r2((580.84 + 387.23) / 12)); // DSR entra na base da DAR
+  });
+
+  it('DSR na vaga mensal já está no salário', () => {
+    const v = calcularLinhaValores(linha({ dias_dsr: 4, dias_mes_fechado: 30 }), vaga({ tipo_escala: 'mensal', salario_base: 3000 }), params());
+    expect(v.dsr_folga).toBe(0);
+  });
+
+  it('adicional noturno usa o % do cliente (ex.: 30%)', () => {
+    const l = linha({ pl_diurno: 0, pl_noturno: 1, ad_noturno: 7 });
+    const vg = vaga({ adicional_noturno: true, horario: '19:00 às 07:00' });
+    const v20 = calcularLinhaValores(l, vg, params());
+    const v30 = calcularLinhaValores(l, vg, params({ percentualAdNoturno: 30 }));
+    expect(v20.ad_noturno).toBe(22.59); // 16,1344 × 20% × 7
+    expect(v30.ad_noturno).toBe(33.88); // 16,1344 × 30% × 7
+  });
+
+  it('DAR inclui o VT só no cliente marcado; ajuda de custo nunca entra', () => {
+    const vg = vaga({ valor_ajuda_custo: 50 });
+    const sem = calcularLinhaValores(linha(), vg, params());
+    const com = calcularLinhaValores(linha(), vg, params({ darIncluiVt: true }));
+    expect(sem.prov_dar).toBe(48.4); // 580,84 ÷ 12
+    expect(com.prov_dar).toBe(r2((580.84 + 105) / 12));
+  });
+});
+
+function r2(n: number) { return Math.round((n + Number.EPSILON) * 100) / 100; }

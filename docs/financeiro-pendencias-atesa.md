@@ -68,3 +68,25 @@ Ver `docs/nfse-integracao-viabilidade.md` e as pendências listadas na entrega a
     falta importação de extrato e leiaute.
 24. **Competência de referência.** Faturado, cobrado e recebido seguem a competência do processo; repasses, a do pagamento;
     contas a pagar, a competência informada. Confirmar se a contabilidade usa regime de competência ou de caixa.
+
+## Respostas da ATESA (Caio, 22/12/2026) e o que foi implementado
+
+| Ponto | Resposta | No sistema |
+|---|---|---|
+| Fonte do bruto do repasse | Apuração do faturamento | Na aprovação do processo os valores (R$) de cada item são congelados; a prévia de lançamentos gera créditos por rubrica (1010, 1020, 1021, 2027, 2028, 2034, bonificação, reembolso) e os descontos do cliente |
+| Base dos descontos % | Remuneração bruta das rubricas que começam com 1 | INSS, seguro de vida e rateio (3051) calculados sobre 1010 + 1020 + 1021 |
+| Quota-parte | Valor cadastrado = parcela; descontada quando o cooperado é faturado e entra no pagamento | Uma parcela por competência até o total de cotas |
+| Outros descontos | Depende do desconto | Continuam pedindo confirmação a cada competência |
+| Líquido ≠ bruto − INSS − IRRF | Podem existir convênio, benefício promocional etc. | Lançamento manual (sem mudança) |
+| Recebimento parcial | Não libera automaticamente; diretoria avalia | Mantido: só por exceção autorizada |
+| Saldo negativo | Vira desconto no próximo processo | Automático ao montar a fila (crédito de transferência + débito no mês seguinte) |
+| Pagamento por exceção | Só com autorização da diretoria administrativa | Mantido (permissão financeiro.excecao_pagamento) |
+| Inativo/desligado com valores a receber | Pagam e depois inativam | Pagamento com dias faturados não fica retido pela situação cadastral |
+| Adiantamento | Gestor financeiro e diretoria; máximo 30% da remuneração no mês; de uma vez ou parcelado | Limite de 30% (acima só com exceção); desconto em 1 a 12 parcelas |
+| Contas a pagar | Quem cadastra não aprova | Bloqueado no servidor. A conferência entre as assistentes (etapa intermediária) ainda não existe |
+| eSocial | Natureza 3520 mantida | Botão "Gerar pelo Financeiro": bruto = rubricas 1xxx dos repasses pagos, INSS/IRRF lançados, data do pagamento |
+
+**A confirmar / pendente:** IRRF não é calculado pelo sistema (só referência da remuneração importada ou lançamento manual);
+rubricas de bonificação, reembolso e seguro de vida sem código; liberação por cliente para cooperado com vários clientes;
+CPF do beneficiário do seguro (ver com Benefícios); plano de contas e classificação financeira (Michelle/Allisson);
+regime de competência ou caixa (Allisson); relatórios nos modelos enviados.

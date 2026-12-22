@@ -56,8 +56,8 @@ export const PlanilhaValoresFaturamento: React.FC<Props> = ({ empresaId, planilh
   const unidadesComTaxa = ref?.unidades.filter((u) => u.taxa_adm_percentual !== null) ?? [];
 
   const params = useMemo(
-    () => (ref ? parametrosDasReferencias(ref, { taxaAdmPadrao: numOuNull(taxaManual), issPercentual: numOuNull(issManual) }) : null),
-    [ref, taxaManual, issManual]
+    () => (ref ? parametrosDasReferencias(ref, { taxaAdmPadrao: numOuNull(taxaManual), issPercentual: numOuNull(issManual) }, planilha?.regras) : null),
+    [ref, taxaManual, issManual, planilha]
   );
   const linhas = useMemo(
     () => (ref && params && planilha ? calcularPlanilhaValores(planilha.linhas, ref, params) : []),

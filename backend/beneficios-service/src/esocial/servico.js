@@ -589,6 +589,39 @@ export async function importarRemuneracoes({ competencia, linhas, usuarioNome })
   return { importadas: validas.length, erros: [] };
 }
 
+/**
+ * Remunerações da competência a partir do Financeiro (2026-12-22): o bruto do repasse vem da apuração do
+ * faturamento (rubricas que começam com 1: 1010 ato cooperativo, 1020 ad. noturno, 1021 insalubridade);
+ * INSS e IRRF são os descontos lançados no pagamento; a data de pagamento é a do pagamento confirmado.
+ * Só entram pagamentos de repasse PAGOS. Quem já tem S-1200 aceito com outros valores não é alterado.
+ */
+export async function gerarRemuneracoesDoFinanceiro({ competencia, usuarioNome }) {
+  if (!competenciaValida(competencia)) throw new ErroESocial('Competência inválida.');
+  await repo.garantirTabelasESocial();
+  const cfg = await repo.obterConfig();
+  const ambiente = Number(cfg.ambiente);
+  await exigirCompetenciaAberta(competencia, ambiente, 'geração das remunerações pelo Financeiro');
+  const pagos = await repo.repassesPagosDaCompetencia(competencia);
+  const aguardando = await repo.repassesNaoPagosDaCompetencia(competencia);
+  const validas = [];
+  const ignorados = [];
+  for (const p of pagos) {
+    if (!(p.bruto > 0)) { ignorados.push({ nome: p.nome, motivo: 'sem rubricas de remuneração (1xxx) no pagamento' }); continue; }
+    const aceito = await repo.buscarUltimoEventoAceito({ tipo: 'S-1200', ambiente, candidatoId: p.candidato_id, competencia });
+    if (aceito) { ignorados.push({ nome: p.nome, motivo: 'S-1200 já aceito nesta competência (retificação pelo portal ou pela tela de lotes)' }); continue; }
+    validas.push({
+      candidatoId: p.candidato_id, valorBruto: p.bruto, valorInss: p.inss, valorIrrf: p.irrf, valorLiquido: p.liquido,
+      dataPagamento: p.data_pagamento, cnpjEstab: null, codLotacao: null,
+    });
+  }
+  if (validas.length) await repo.salvarRemuneracoes(competencia, validas, `${usuarioNome} (Financeiro)`);
+  return {
+    geradas: validas.length,
+    ignorados,
+    aguardando_pagamento: aguardando.map((a) => ({ nome: a.nome, codigo: a.codigo, situacao: a.situacao })),
+  };
+}
+
 export async function removerRemuneracao({ competencia, candidatoId }) {
   await repo.garantirTabelasESocial();
   const cfg = await repo.obterConfig();
