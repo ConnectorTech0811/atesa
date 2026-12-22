@@ -64,8 +64,8 @@ export async function obterReferenciasValores(empresaId) {
     [emp]
   );
   const [vagas] = await pool.query(
-    `SELECT v.id, v.unidade_id, v.cargo, v.salario_base, v.tipo_escala, v.recebe_por, v.insalubridade,
-            v.periculosidade, v.adicional_noturno, v.valor_vr_dia, v.valor_vt_dia, v.horario
+    // v.* : inclui valor_insalubridade (R$ informado na vaga), coluna criada pelo parametro-service
+    `SELECT v.*
        FROM parametro_vagas v
        JOIN parametro_unidades u ON u.id = v.unidade_id
       WHERE u.empresa_id = ?`,

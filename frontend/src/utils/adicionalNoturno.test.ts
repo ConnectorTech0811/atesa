@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calcularAdicionalNoturno, valorInsalubridadeMensal, valorInsalubridadeUnitario } from './adicionalNoturno';
+import { calcularAdicionalNoturno, insalubridadeDaVaga, valorInsalubridadeMensal, valorInsalubridadeUnitario } from './adicionalNoturno';
 
 describe('valorInsalubridadeMensal', () => {
   it('salário mínimo × grau: Pré 10% = 162,10, Média 20%, Máxima 40%', () => {
@@ -50,5 +50,30 @@ describe('calcularAdicionalNoturno', () => {
     expect(calcularAdicionalNoturno({
       salario_base: 120, tipo_escala: 'plantao', adicional_noturno: true, insalubridade: 'sem_risco', periculosidade: true,
     })).toBe(20.8);
+  });
+});
+
+describe('valores informados na vaga (2026-12-22)', () => {
+  it('insalubridade informada substitui a calculada pelo grau', () => {
+    expect(insalubridadeDaVaga({ tipo_escala: '12x36', insalubridade: 'pre', valor_insalubridade: '21.61' })).toBe(21.61);
+    expect(Math.round(insalubridadeDaVaga({ tipo_escala: '12x36', insalubridade: 'pre', valor_insalubridade: null }) * 100) / 100).toBe(10.81);
+    expect(Math.round(insalubridadeDaVaga({ tipo_escala: '12x36', insalubridade: 'media', valor_insalubridade: '' }) * 100) / 100).toBe(21.61);
+  });
+
+  it('adicional noturno informado vale no lugar do calculado (CPD: 140 → 18,67)', () => {
+    expect(calcularAdicionalNoturno({
+      salario_base: 140, tipo_escala: '12x36', adicional_noturno: 1, insalubridade: 'media', valor_adicional_noturno: '18.67',
+    })).toBe(18.67);
+  });
+
+  it('sem marcar adicional noturno, o valor informado não entra', () => {
+    expect(calcularAdicionalNoturno({ salario_base: 140, tipo_escala: '12x36', adicional_noturno: 0, valor_adicional_noturno: 18.67 })).toBe(0);
+  });
+
+  it('o cálculo usa a insalubridade informada na base', () => {
+    // (140 + 21,61) ÷ 12 × 8 × 20% = 21,55
+    expect(calcularAdicionalNoturno({
+      salario_base: 140, tipo_escala: '12x36', adicional_noturno: 1, insalubridade: 'pre', valor_insalubridade: 21.61,
+    })).toBe(21.55);
   });
 });

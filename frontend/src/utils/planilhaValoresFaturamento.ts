@@ -17,7 +17,7 @@
 //  • NF = serviços + VR/VT + DAR + taxa adm. Retenções: IR sobre serviços; PIS, COFINS e ISS sobre a NF.
 //  • Fatura = NF − retenções.
 import type { LinhaFaturamento, ReferenciasValoresFaturamento, VagaValoresReferencia } from '../api/escalaFaturamentoApi';
-import { DIAS_MES, valorInsalubridadeUnitario } from './adicionalNoturno';
+import { DIAS_MES, insalubridadeDaVaga } from './adicionalNoturno';
 
 export const PERCENTUAL_PERICULOSIDADE = 30;
 export const PERCENTUAL_AD_NOTURNO = 20;
@@ -112,7 +112,7 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
   if (salario <= 0) pendencias.push('Vaga sem remuneração no Parâmetro.');
 
   const plantoes = (Number(l.pl_diurno) || 0) + (Number(l.pl_noturno) || 0);
-  const insalVaga = valorInsalubridadeUnitario(vaga.tipo_escala, vaga.insalubridade, p.salarioMinimo);
+  const insalVaga = insalubridadeDaVaga(vaga, p.salarioMinimo); // valor informado na vaga ou calculado pelo grau
   const horasJornada = horasDoHorario(vaga.horario);
 
   let unidade: LinhaValores['unidade'];

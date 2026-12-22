@@ -70,6 +70,10 @@ export interface VagaParametro {
   tipo_atividade?: string | null;
   horario?: string | null;
   intervalo?: string | null;
+  /** Valores em R$ informados na vaga (unidade da remuneração). null = o sistema calcula. */
+  valor_insalubridade?: number | string | null;
+  valor_adicional_noturno?: number | string | null;
+  valor_dar?: number | string | null;
   ativa: boolean;
   criado_em: string;
   atualizado_em: string;
@@ -244,6 +248,10 @@ export interface NovaVaga {
   tipoAtividade?: string;
   horario?: string;
   intervalo?: string;
+  /** R$ por plantão/dia/mês. null = vazio (o sistema calcula); enviado como null para limpar. */
+  valorInsalubridade?: number | null;
+  valorAdicionalNoturno?: number | null;
+  valorDar?: number | null;
 }
 
 export interface Incremento {

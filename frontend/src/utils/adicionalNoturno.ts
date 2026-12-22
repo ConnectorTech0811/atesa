@@ -25,6 +25,17 @@ export interface VagaAdicionalNoturno {
   adicional_noturno: boolean | number | null;
   insalubridade?: string | null;
   periculosidade?: boolean | number | null;
+  /** R$ informado na vaga (unidade da remuneração). Vazio = calcula pelo grau. */
+  valor_insalubridade?: number | string | null;
+  /** R$ informado na vaga (unidade da remuneração). Vazio = calcula pela regra abaixo. */
+  valor_adicional_noturno?: number | string | null;
+}
+
+/** Valor em R$ informado na vaga, ou null quando ficou vazio (o sistema calcula). */
+export function valorInformado(v: number | string | null | undefined): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 /** Insalubridade mensal (R$): salário mínimo × percentual do grau. Pré: 1.621 × 10% = 162,10. */
@@ -42,13 +53,27 @@ export function valorInsalubridadeUnitario(tipoEscala: string, insalubridade: st
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
+/**
+ * Insalubridade da vaga (R$, na unidade da remuneração): o valor informado na vaga (ex.: o do
+ * Parâmetro do cliente) ou, se vazio, o calculado pelo grau sobre o salário mínimo.
+ */
+export function insalubridadeDaVaga(
+  v: Pick<VagaAdicionalNoturno, 'tipo_escala' | 'insalubridade' | 'valor_insalubridade'>,
+  salarioMinimo = SALARIO_MINIMO_PADRAO,
+): number {
+  const informado = valorInformado(v.valor_insalubridade);
+  return informado ?? valorInsalubridadeUnitario(v.tipo_escala, v.insalubridade, salarioMinimo);
+}
+
 /** Valor do adicional noturno na mesma unidade da remuneração (por plantão ou por mês). 0 se não se aplica. */
 export function calcularAdicionalNoturno(v: VagaAdicionalNoturno, salarioMinimo = SALARIO_MINIMO_PADRAO): number {
   const remuneracao = Number(v.salario_base) || 0;
   if (!Number(v.adicional_noturno) && v.adicional_noturno !== true) return 0;
+  const informado = valorInformado(v.valor_adicional_noturno);
+  if (informado !== null) return r2(informado);
   if (remuneracao <= 0) return 0;
 
-  const insalubridade = valorInsalubridadeUnitario(v.tipo_escala, v.insalubridade, salarioMinimo);
+  const insalubridade = insalubridadeDaVaga(v, salarioMinimo);
   const periculosidade = insalubridade === 0 && Number(v.periculosidade) ? remuneracao * PERCENTUAL_PERICULOSIDADE : 0;
 
   const base = remuneracao + insalubridade + periculosidade;

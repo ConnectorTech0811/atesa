@@ -44,7 +44,7 @@ import { buscarEnderecoPorCep, formatarCEP, formatarCNPJ, formatarCPF, formatarD
 import { IconEdit, IconCalendar, IconMail, IconPhone, IconMapPin, IconUser, IconAlert, IconTarget, IconSettings, IconClipboard, IconSearch, IconBuilding, IconDownload, IconFile } from '../../components/Icons';
 import { usePermissoes } from '../../auth/PermissoesContext';
 import { VALOR_PADRAO_VR_DIARIO, VALOR_PADRAO_VT_UNITARIO } from '../../components/CustoPorFuncaoSimulator';
-import { calcularAdicionalNoturno, HORAS_NOTURNAS, valorInsalubridadeMensal, valorInsalubridadeUnitario } from '../../utils/adicionalNoturno';
+import { calcularAdicionalNoturno, HORAS_NOTURNAS, insalubridadeDaVaga, valorInformado, valorInsalubridadeMensal, valorInsalubridadeUnitario } from '../../utils/adicionalNoturno';
 import { useAuth } from '../../auth/AuthContext';
 
 const STATUS_COR: Record<string, { bg: string; color: string }> = {
@@ -205,6 +205,9 @@ const VAGA_VAZIA: NovaVaga = {
   tipoAtividade: '',
   horario: '',
   intervalo: '',
+  valorInsalubridade: null,
+  valorAdicionalNoturno: null,
+  valorDar: null,
 };
 
 function vagaParaForm(v: VagaParametro): NovaVaga {
@@ -233,6 +236,9 @@ function vagaParaForm(v: VagaParametro): NovaVaga {
     tipoAtividade: v.tipo_atividade ?? '',
     horario: v.horario ?? '',
     intervalo: v.intervalo ?? '',
+    valorInsalubridade: valorInformado(v.valor_insalubridade),
+    valorAdicionalNoturno: valorInformado(v.valor_adicional_noturno),
+    valorDar: valorInformado(v.valor_dar),
   };
 }
 
@@ -1045,7 +1051,12 @@ const Parametro: React.FC = () => {
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">&nbsp;</td>
     </tr>
-    ${v.insalubridade && v.insalubridade !== 'sem_risco' ? `<tr>
+    ${valorInformado(v.valor_insalubridade) !== null ? `<tr>
+      <td style="border:1px solid #ccc;padding:3px 6px">Insalubridade</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(valorInformado(v.valor_insalubridade)) || '&nbsp;'}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px">${v.insalubridade && v.insalubridade !== 'sem_risco' ? (insalubridadeLabel[v.insalubridade] ?? v.insalubridade) : '&nbsp;'}</td>
+    </tr>` : v.insalubridade && v.insalubridade !== 'sem_risco' ? `<tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Insalubridade</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(valorInsalubridadeMensal(v.insalubridade)) || '&nbsp;'}</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">MENSAL</td>
@@ -1067,7 +1078,7 @@ const Parametro: React.FC = () => {
       <td style="border:1px solid #ccc;padding:3px 6px">Adicional Noturno</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(calcularAdicionalNoturno(v)) || '&nbsp;'}</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
-      <td style="border:1px solid #ccc;padding:3px 6px">20% s/ ${HORAS_NOTURNAS}h noturnas</td>
+      <td style="border:1px solid #ccc;padding:3px 6px">${valorInformado(v.valor_adicional_noturno) !== null ? '&nbsp;' : `20% s/ ${HORAS_NOTURNAS}h noturnas`}</td>
     </tr>` : ''}
     ${Number(v.premio_incentivo) > 0 ? `<tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Prêmio / Incentivo</td>
@@ -1077,7 +1088,7 @@ const Parametro: React.FC = () => {
     </tr>` : ''}
     <tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Provisão D.A.R</td>
-      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">&nbsp;</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(valorInformado(v.valor_dar)) || '&nbsp;'}</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">&nbsp;</td>
     </tr>
@@ -2019,6 +2030,32 @@ ${rodape(pi + 2)}
               <label>Prêmio incentivo (R$)</label>
               <input className="form-input" type="number" min={0} step="0.01" value={formVaga.premioIncentivo ?? 0} onChange={(e) => setFormVaga((p) => ({ ...p, premioIncentivo: Number(e.target.value) }))} />
             </div>
+          </div>
+
+          {/* Valores do Parâmetro do cliente (R$ por plantão/dia/mês). Vazio = o sistema calcula. */}
+          <div className="form-row">
+            <div className="form-field">
+              <label>Insalubridade (R$ {formVaga.tipoEscala === 'mensal' ? 'por mês' : formVaga.tipoEscala === 'por_procedimento' ? 'por dia' : 'por plantão'})</label>
+              <input className="form-input" type="number" min={0} step="0.01" value={formVaga.valorInsalubridade ?? ''}
+                placeholder={`Calculado: ${insalubridadeDaVaga({ tipo_escala: formVaga.tipoEscala, insalubridade: formVaga.insalubridade }).toFixed(2).replace('.', ',')}`}
+                onChange={(e) => setFormVaga((p) => ({ ...p, valorInsalubridade: e.target.value === '' ? null : Number(e.target.value) }))} />
+            </div>
+            <div className="form-field">
+              <label>Adicional noturno (R$)</label>
+              <input className="form-input" type="number" min={0} step="0.01" value={formVaga.valorAdicionalNoturno ?? ''}
+                disabled={!formVaga.adicionalNoturno}
+                title={formVaga.adicionalNoturno ? 'Vazio: calculado pelo sistema' : 'Marque "Adicional noturno" para informar o valor'}
+                placeholder={formVaga.adicionalNoturno ? `Calculado: ${calcularAdicionalNoturno({ salario_base: formVaga.salarioBase ?? 0, tipo_escala: formVaga.tipoEscala, adicional_noturno: true, insalubridade: formVaga.insalubridade, periculosidade: formVaga.periculosidade, valor_insalubridade: formVaga.valorInsalubridade }).toFixed(2).replace('.', ',')}` : 'Não se aplica'}
+                onChange={(e) => setFormVaga((p) => ({ ...p, valorAdicionalNoturno: e.target.value === '' ? null : Number(e.target.value) }))} />
+            </div>
+            <div className="form-field">
+              <label>Provisão D.A.R. (R$)</label>
+              <input className="form-input" type="number" min={0} step="0.01" value={formVaga.valorDar ?? ''} placeholder="Não informado"
+                onChange={(e) => setFormVaga((p) => ({ ...p, valorDar: e.target.value === '' ? null : Number(e.target.value) }))} />
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: '#64748b', margin: '-4px 0 8px' }}>
+            Valores do Parâmetro do cliente. Em branco, a insalubridade e o adicional noturno são calculados pelo sistema.
           </div>
 
           {/* Ficha do cooperado */}

@@ -136,6 +136,12 @@ async function inicializarColunas() {
     'tipo_atividade VARCHAR(150) NULL',
     'horario VARCHAR(100) NULL',
     'intervalo VARCHAR(100) NULL',
+    // Valores (R$) informados na vaga, na unidade da remuneração (plantão/dia/mês) (2026-12-22).
+    // Vazio = o sistema calcula: insalubridade pelo grau sobre o salário mínimo e adicional noturno
+    // pela regra do simulador. A Provisão D.A.R. não tem cálculo na vaga: vale o que for informado.
+    'valor_insalubridade DECIMAL(10,2) NULL',
+    'valor_adicional_noturno DECIMAL(10,2) NULL',
+    'valor_dar DECIMAL(10,2) NULL',
   ];
   for (const col of colsVagas) {
     try { await pool.query(`ALTER TABLE parametro_vagas ADD COLUMN ${col}`); } catch {}
@@ -388,6 +394,13 @@ export async function alternarAtivacaoUnidade(unidadeId, ativa, empresaId, usuar
 
 // ── Vagas ─────────────────────────────────────────────────────────────────────
 
+/** Valor em R$ opcional da vaga: vazio/inválido → null (o sistema calcula). */
+function valorOpcional(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = Number(String(v).replace(',', '.'));
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+}
+
 export async function criarVaga(unidadeId, empresaId, dados, usuarioId, usuarioNome) {
   const conexao = await pool.getConnection();
   try {
@@ -402,8 +415,9 @@ export async function criarVaga(unidadeId, empresaId, dados, usuarioId, usuarioN
           adicional_noturno, periculosidade, insalubridade, premio_incentivo,
           valor_vr_dia, valor_vt_dia, dsr_percentual, periodicidade,
           tempo_pausa, tempo_refeicao, desconta_pausa, desconta_refeicao, recebe_por, data_inicio,
-          perfil_ocupacao, recursos_associativos, tipo_atividade, horario, intervalo)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          perfil_ocupacao, recursos_associativos, tipo_atividade, horario, intervalo,
+          valor_insalubridade, valor_adicional_noturno, valor_dar)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         unidadeId,
         dados.cargo,
@@ -430,6 +444,9 @@ export async function criarVaga(unidadeId, empresaId, dados, usuarioId, usuarioN
         dados.tipoAtividade ?? dados.tipo_atividade ?? null,
         dados.horario ?? null,
         dados.intervalo ?? null,
+        valorOpcional(dados.valorInsalubridade),
+        valorOpcional(dados.valorAdicionalNoturno),
+        valorOpcional(dados.valorDar),
       ]
     );
 
@@ -480,7 +497,8 @@ export async function atualizarVaga(vagaId, unidadeId, empresaId, dados, usuario
            dsr_percentual = ?, periodicidade = ?,
            tempo_pausa = ?, tempo_refeicao = ?, desconta_pausa = ?, desconta_refeicao = ?, recebe_por = ?,
            data_inicio = COALESCE(?, data_inicio),
-           perfil_ocupacao = ?, recursos_associativos = ?, tipo_atividade = ?, horario = ?, intervalo = ?
+           perfil_ocupacao = ?, recursos_associativos = ?, tipo_atividade = ?, horario = ?, intervalo = ?,
+           valor_insalubridade = ?, valor_adicional_noturno = ?, valor_dar = ?
        WHERE id = ?`,
       [
         dados.cargo,
@@ -507,6 +525,9 @@ export async function atualizarVaga(vagaId, unidadeId, empresaId, dados, usuario
         dados.tipoAtividade !== undefined ? dados.tipoAtividade : (dados.tipo_atividade !== undefined ? dados.tipo_atividade : (anterior?.tipo_atividade ?? null)),
         dados.horario !== undefined ? dados.horario : (anterior?.horario ?? null),
         dados.intervalo !== undefined ? dados.intervalo : (anterior?.intervalo ?? null),
+        dados.valorInsalubridade !== undefined ? valorOpcional(dados.valorInsalubridade) : (anterior?.valor_insalubridade ?? null),
+        dados.valorAdicionalNoturno !== undefined ? valorOpcional(dados.valorAdicionalNoturno) : (anterior?.valor_adicional_noturno ?? null),
+        dados.valorDar !== undefined ? valorOpcional(dados.valorDar) : (anterior?.valor_dar ?? null),
         vagaId,
       ]
     );

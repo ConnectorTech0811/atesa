@@ -715,6 +715,8 @@ export interface VagaValoresReferencia {
   tipo_escala: string;
   recebe_por: string | null;
   insalubridade: string | null;
+  /** R$ informado na vaga (vazio = calcula pelo grau). */
+  valor_insalubridade?: number | string | null;
   periculosidade: boolean;
   adicional_noturno: boolean;
   valor_vr_dia: number;
