@@ -471,8 +471,8 @@ export const MonitoramentoAjuste: React.FC = () => {
                     )}
                     <td>{formatarDataBR(l.data)}</td>
                     <td>{DIAS_SEMANA[dow]}</td>
-                    <td className="aj-sub" title={l.previsto?.origem === 'vaga' ? 'Sem plantão na escala: horário cadastrado na vaga' : undefined}>
-                      {l.escalas.length ? l.escalas.map((e) => `${e.hora_inicio}–${e.hora_fim}`).join(', ')
+                    <td className="aj-sub aj-escala" title={l.previsto?.origem === 'vaga' ? 'Sem plantão na escala: horário cadastrado na vaga' : undefined}>
+                      {l.escalas.length ? l.escalas.map((e, i) => <div key={i}>{`${e.hora_inicio}–${e.hora_fim}`}</div>)
                         : l.previsto ? <i>{l.previsto.texto}</i> : '—'}
                     </td>
                     <td>{j?.entrada ? horaDe(j.entrada) : '—'}</td>
@@ -491,7 +491,10 @@ export const MonitoramentoAjuste: React.FC = () => {
                       {l.extras > 0 && <small className="aj-sub"> +{l.extras} jornada(s)</small>}
                     </td>
                     <td className="aj-obs">
-                      {l.ajuste?.observacao || (j?.batidas.find((b) => b.motivo_ajuste)?.motivo_ajuste ?? '') || <span className="aj-sub">—</span>}
+                      {(() => {
+                        const obs = l.ajuste?.observacao || (j?.batidas.find((b) => b.motivo_ajuste)?.motivo_ajuste ?? '');
+                        return obs ? <span className="aj-obs-texto" title={obs}>{obs}</span> : <span className="aj-sub">—</span>;
+                      })()}
                     </td>
                     {podeEditar && (
                       <td>
