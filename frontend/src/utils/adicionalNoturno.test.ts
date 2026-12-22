@@ -77,3 +77,13 @@ describe('valores informados na vaga (2026-12-22)', () => {
     })).toBe(21.55);
   });
 });
+
+describe('vaga por hora (Parâmetro do Hospital Santa Mônica)', () => {
+  it('ad. noturno = 20% de (remuneração + insalubridade) por hora, como no PDF do cliente', async () => {
+    const { calcularAdicionalNoturno } = await import('./adicionalNoturno');
+    const casos: [number, number, number][] = [[14.3, 1.66, 3.19], [9.84, 1.66, 2.3], [24.66, 3, 5.53], [37.13, 5.77, 8.58], [16.62, 1.66, 3.66], [28.85, 3, 6.37]];
+    for (const [rem, insal, esperado] of casos) {
+      expect(calcularAdicionalNoturno({ salario_base: rem, tipo_escala: 'plantao', recebe_por: 'hora', adicional_noturno: true, insalubridade: 'media', valor_insalubridade: insal })).toBe(esperado);
+    }
+  });
+});

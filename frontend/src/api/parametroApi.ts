@@ -18,7 +18,7 @@ export const ROTULO_INSALUBRIDADE_PARAM = ROTULO_INSALUBRIDADE;
 
 export type StatusEmpresaParametro = 'Cadastrado' | 'Ativo' | 'Inativo' | 'Suspenso';
 export type PeriodicidadeParam = 'diario' | 'semanal' | 'quinzenal' | 'mensal';
-export type RecebePorParam = 'dia' | 'mes';
+export type RecebePorParam = 'dia' | 'mes' | 'hora';
 export type StatusAgendaParam = 'previsto' | 'confirmado' | 'cancelado' | 'feriado';
 
 export const ROTULO_PERIODICIDADE: Record<PeriodicidadeParam, string> = {

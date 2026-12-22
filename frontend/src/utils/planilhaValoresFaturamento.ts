@@ -2,6 +2,9 @@
 // × valores da vaga no Parâmetro, mais DAR, taxa administrativa, NF, retenções e fatura.
 //
 // Regras (padrão do sistema; os percentuais vêm do Parâmetro e de Taxas e Impostos):
+//  • Vaga que recebe por HORA: remuneração, insalubridade e ad. noturno (R$/h) × horas trabalhadas
+//    (ad. noturno × horas noturnas); as horas além da escala já estão nas horas trabalhadas,
+//    então não há hora excedente à parte (dobras pagas pelo valor da hora — a confirmar com a ATESA).
 //  • Plantão/12x36: remuneração por plantão; Procedimento: por dia trabalhado;
 //    Mensal: salário proporcional aos dias da alocação no mês, menos as horas de falta (÷ 220 h).
 //  • Insalubridade: o valor (R$) informado na vaga do Parâmetro × quantidade; sem valor informado, sobre o
@@ -78,7 +81,7 @@ export interface LinhaValores {
   vaga: VagaValoresReferencia | null;
   /** Por que a linha saiu sem valor ou com valor incompleto. */
   pendencias: string[];
-  unidade: 'plantão' | 'dia' | 'mês' | '';
+  unidade: 'plantão' | 'dia' | 'mês' | 'hora' | '';
   quantidade: number;
   valor_unitario: number;
   valor_hora: number;
@@ -140,6 +143,14 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
     insalUnit = insalVaga;
     horasBase = HORAS_MES;
     diasAjuda = Number(l.dias_trabalhados) || 0;
+  } else if (vaga.recebe_por === 'hora') {
+    unidade = 'hora';
+    quantidade = Number(l.total_horas) || 0;
+    remuneracao = salario * quantidade;
+    insalUnit = insalVaga;
+    insalubridade = insalUnit * quantidade;
+    horasBase = 1;
+    diasAjuda = Number(l.dias_trabalhados) || 0;
   } else if (vaga.tipo_escala === 'por_procedimento') {
     unidade = 'dia';
     quantidade = Number(l.dias_trabalhados) || 0;
@@ -169,7 +180,9 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
 
   let adNoturno = 0;
   if (vaga.adicional_noturno && anInformado !== null) {
-    if (unidade === 'plantão') {
+    if (unidade === 'hora') {
+      adNoturno = anInformado * (Number(l.ad_noturno) || 0);
+    } else if (unidade === 'plantão') {
       const plNoturnos = Number(l.pl_noturno) || 0;
       adNoturno = anInformado * plNoturnos;
       if (plNoturnos === 0 && Number(l.ad_noturno) > 0) {
@@ -184,7 +197,7 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
   if (!vaga.adicional_noturno && Number(l.ad_noturno) > 0) {
     pendencias.push(`${l.ad_noturno} h noturnas apuradas, mas a vaga está com Ad. Noturno = Não no Parâmetro.`);
   }
-  const horaExcedente = valorHora * FATOR_HORA_EXCEDENTE * (Number(l.hora_excedente) || 0);
+  const horaExcedente = unidade === 'hora' ? 0 : valorHora * FATOR_HORA_EXCEDENTE * (Number(l.hora_excedente) || 0);
   const vr = (Number(vaga.valor_vr_dia) || 0) * diasAjuda;
   const vt = (Number(vaga.valor_vt_dia) || 0) * diasAjuda;
   const ajudaCusto = (ajudaInformada ?? 0) * quantidade;

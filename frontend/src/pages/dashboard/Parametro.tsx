@@ -37,6 +37,7 @@ import {
   alterarExecutivoEmpresaParametro,
   alterarRepresentanteEmpresaParametro,
   alterarSupervisorEmpresaParametro,
+  type RecebePorParam,
 } from '../../api/parametroApi';
 import { listarUsuarios, Usuario } from '../../api/usuariosApi';
 import { agendarReuniao, listarAgendaSupervisor, Reuniao, ROTULO_STATUS_REUNIAO } from '../../api/executivoApi';
@@ -993,6 +994,10 @@ const Parametro: React.FC = () => {
       resp_adm_email: uPrincipalBruta.resp_adm_email || daProposta.respAdmEmail,
     };
 
+    // Unidade dos valores no PDF: vaga que recebe por hora mostra HORA (VR/VT continuam por DIA)
+    const unidadeValor = (v: VagaParametro) => (v.recebe_por === 'hora' ? 'HORA' : escalaLabel[v.tipo_escala] ?? v.tipo_escala);
+    const unidadeDia = (v: VagaParametro) => (v.recebe_por === 'hora' ? 'DIA' : escalaLabel[v.tipo_escala] ?? v.tipo_escala);
+
     // Gera bloco HTML de uma vaga (atividade)
     const blocoAtividade = (v: typeof vagasAtivas[0], idx: number) => `
 <div style="margin-bottom:18px">
@@ -1050,19 +1055,19 @@ const Parametro: React.FC = () => {
     <tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Remuneração</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(v.salario_base)}</td>
-      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${unidadeValor(v)}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">&nbsp;</td>
     </tr>
     ${valorInformado(v.valor_ajuda_custo) ? `<tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Ajuda de Custo</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(valorInformado(v.valor_ajuda_custo))}</td>
-      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${unidadeValor(v)}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">&nbsp;</td>
     </tr>` : ''}
     ${valorInformado(v.valor_insalubridade) !== null ? `<tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Insalubridade</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(valorInformado(v.valor_insalubridade)) || '&nbsp;'}</td>
-      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${unidadeValor(v)}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">${v.insalubridade && v.insalubridade !== 'sem_risco' ? (insalubridadeLabel[v.insalubridade] ?? v.insalubridade) : '&nbsp;'}</td>
     </tr>` : v.insalubridade && v.insalubridade !== 'sem_risco' ? `<tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Insalubridade</td>
@@ -1073,31 +1078,31 @@ const Parametro: React.FC = () => {
     ${Number(v.valor_vr_dia) > 0 ? `<tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Ajuda de Custo (VR)</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(v.valor_vr_dia)} <span style="font-size:8px;color:#666">/dia</span></td>
-      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${unidadeDia(v)}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">&nbsp;</td>
     </tr>` : ''}
     ${Number(v.valor_vt_dia) > 0 ? `<tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Ajuda de Custo VT</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(v.valor_vt_dia)} <span style="font-size:8px;color:#666">/dia</span></td>
-      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${unidadeDia(v)}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">&nbsp;</td>
     </tr>` : ''}
     ${v.adicional_noturno ? `<tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Adicional Noturno</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(calcularAdicionalNoturno(v)) || '&nbsp;'}</td>
-      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${unidadeValor(v)}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">${valorInformado(v.valor_adicional_noturno) !== null ? '&nbsp;' : `20% s/ ${HORAS_NOTURNAS}h noturnas`}</td>
     </tr>` : ''}
     ${Number(v.premio_incentivo) > 0 ? `<tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Prêmio / Incentivo</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(v.premio_incentivo)}</td>
-      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${unidadeValor(v)}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">&nbsp;</td>
     </tr>` : ''}
     <tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Provisão D.A.R</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(valorInformado(v.valor_dar)) || '&nbsp;'}</td>
-      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${unidadeValor(v)}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">&nbsp;</td>
     </tr>
     <tr><td colspan="4" style="height:6px;border:none"></td></tr>
@@ -2043,17 +2048,17 @@ ${rodape(pi + 2)}
           {/* Valores do Parâmetro do cliente (R$ por plantão/dia/mês). Vazio = o sistema calcula. */}
           <div className="form-row">
             <div className="form-field">
-              <label>Insalubridade (R$ {formVaga.tipoEscala === 'mensal' ? 'por mês' : formVaga.tipoEscala === 'por_procedimento' ? 'por dia' : 'por plantão'})</label>
+              <label>Insalubridade (R$ {formVaga.recebePor === 'hora' ? 'por hora' : formVaga.tipoEscala === 'mensal' ? 'por mês' : formVaga.tipoEscala === 'por_procedimento' ? 'por dia' : 'por plantão'})</label>
               <input className="form-input" type="number" min={0} step="0.01" value={formVaga.valorInsalubridade ?? ''}
-                placeholder={`Calculado: ${insalubridadeDaVaga({ tipo_escala: formVaga.tipoEscala, insalubridade: formVaga.insalubridade }).toFixed(2).replace('.', ',')}`}
+                placeholder={`Calculado: ${insalubridadeDaVaga({ tipo_escala: formVaga.tipoEscala, insalubridade: formVaga.insalubridade, recebe_por: formVaga.recebePor }).toFixed(2).replace('.', ',')}`}
                 onChange={(e) => setFormVaga((p) => ({ ...p, valorInsalubridade: e.target.value === '' ? null : Number(e.target.value) }))} />
             </div>
             <div className="form-field">
-              <label>Adicional noturno (R$)</label>
+              <label>Adicional noturno (R${formVaga.recebePor === 'hora' ? ' por hora' : ''})</label>
               <input className="form-input" type="number" min={0} step="0.01" value={formVaga.valorAdicionalNoturno ?? ''}
                 disabled={!formVaga.adicionalNoturno}
                 title={formVaga.adicionalNoturno ? 'Vazio: calculado pelo sistema' : 'Marque "Adicional noturno" para informar o valor'}
-                placeholder={formVaga.adicionalNoturno ? `Calculado: ${calcularAdicionalNoturno({ salario_base: formVaga.salarioBase ?? 0, tipo_escala: formVaga.tipoEscala, adicional_noturno: true, insalubridade: formVaga.insalubridade, periculosidade: formVaga.periculosidade, valor_insalubridade: formVaga.valorInsalubridade }).toFixed(2).replace('.', ',')}` : 'Não se aplica'}
+                placeholder={formVaga.adicionalNoturno ? `Calculado: ${calcularAdicionalNoturno({ salario_base: formVaga.salarioBase ?? 0, tipo_escala: formVaga.tipoEscala, recebe_por: formVaga.recebePor, adicional_noturno: true, insalubridade: formVaga.insalubridade, periculosidade: formVaga.periculosidade, valor_insalubridade: formVaga.valorInsalubridade }).toFixed(2).replace('.', ',')}` : 'Não se aplica'}
                 onChange={(e) => setFormVaga((p) => ({ ...p, valorAdicionalNoturno: e.target.value === '' ? null : Number(e.target.value) }))} />
             </div>
             <div className="form-field">
@@ -2087,9 +2092,10 @@ ${rodape(pi + 2)}
             <div className="form-field">
               <label>Recebe por</label>
               <select className="form-input" value={formVaga.recebePor ?? 'mes'}
-                onChange={(e) => setFormVaga((p) => ({ ...p, recebePor: e.target.value as 'dia' | 'mes' }))}>
+                onChange={(e) => setFormVaga((p) => ({ ...p, recebePor: e.target.value as RecebePorParam }))}>
                 <option value="mes">Mês</option>
                 <option value="dia">Dia</option>
+                <option value="hora">Hora</option>
               </select>
             </div>
           </div>

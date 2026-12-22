@@ -139,3 +139,29 @@ describe('valores informados na vaga (CPD, 2026-12-22)', () => {
     expect(v.ajuda_custo).toBe(0);
   });
 });
+
+describe('vaga que recebe por hora (HSM, 2026-12-22)', () => {
+  // Auxiliar de enfermagem 5x1: R$ 14,30/h + insalubridade 1,66/h + ad. noturno 3,19/h + VT 11,50/dia
+  const vagaHsm = (o: Partial<VagaValoresReferencia> = {}) => vaga({
+    salario_base: 14.3, tipo_escala: 'plantao', recebe_por: 'hora', insalubridade: 'media', valor_insalubridade: 1.66,
+    adicional_noturno: true, valor_adicional_noturno: 3.19, valor_vr_dia: 0, valor_vt_dia: 11.5, horario: '06:00 às 14:20', ...o,
+  });
+
+  it('remuneração, insalubridade e ad. noturno por hora trabalhada; VT por dia; sem hora excedente à parte', () => {
+    const v = calcularLinhaValores(linha({ dias_trabalhados: 25, total_horas: 180, ad_noturno: 40, hora_excedente: 10 }), vagaHsm(), params());
+    expect(v.unidade).toBe('hora');
+    expect(v.quantidade).toBe(180);
+    expect(v.remuneracao).toBe(2574); // 14,30 × 180
+    expect(v.insalubridade).toBe(298.8); // 1,66 × 180
+    expect(v.ad_noturno).toBe(127.6); // 3,19 × 40
+    expect(v.hora_excedente).toBe(0);
+    expect(v.vt).toBe(287.5); // 11,50 × 25
+  });
+
+  it('sem valores informados: insalubridade = mínimo × 20% ÷ 220 e ad. noturno = 20% de (remuneração + insalubridade)', () => {
+    const v = calcularLinhaValores(linha({ dias_trabalhados: 1, total_horas: 10, ad_noturno: 5 }), vagaHsm({ valor_insalubridade: null, valor_adicional_noturno: null }), params());
+    const insalHora = (1621 * 0.2) / 220;
+    expect(v.insalubridade).toBe(Math.round(insalHora * 10 * 100) / 100);
+    expect(v.ad_noturno).toBe(Math.round((14.3 + insalHora) * 0.2 * 5 * 100) / 100);
+  });
+});

@@ -150,6 +150,17 @@ async function inicializarColunas() {
 
   // Supervisor responsável pelo pós-venda do cliente (o nome fica em empresas.supervisor)
   try { await pool.query(`ALTER TABLE empresas ADD COLUMN supervisor_id INT NULL`); } catch {}
+
+  // Remuneração por hora (2026-12-22, Parâmetro do Hospital Santa Mônica: R$ por HORA)
+  try {
+    const [[col]] = await pool.query(
+      `SELECT COLUMN_TYPE AS tipo FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'parametro_vagas' AND COLUMN_NAME = 'recebe_por'`,
+    );
+    if (col && !String(col.tipo).includes("'hora'")) {
+      await pool.query(`ALTER TABLE parametro_vagas MODIFY recebe_por ENUM('dia','mes','hora') NOT NULL DEFAULT 'mes'`);
+    }
+  } catch {}
 }
 inicializarColunas().catch(() => {});
 

@@ -713,6 +713,7 @@ export interface VagaValoresReferencia {
   cargo: string;
   salario_base: number | null;
   tipo_escala: string;
+  /** 'hora': remuneração, insalubridade e ad. noturno em R$ por hora trabalhada. */
   recebe_por: string | null;
   insalubridade: string | null;
   /** R$ informado na vaga (vazio = calcula pelo grau). */
