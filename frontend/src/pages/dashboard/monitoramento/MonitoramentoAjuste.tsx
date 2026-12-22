@@ -39,6 +39,8 @@ interface LinhaDia {
   data: string;
   jornada: LinhaJornada | null;
   extras: number; // outras jornadas no mesmo dia
+  /** Última jornada do dia (a saída mostrada é a dela). */
+  ultima: LinhaJornada | null;
   escalas: EscalaDiaAjuste[];
   ajuste: AjusteDia | null;
   totalMin: number | null;
@@ -226,12 +228,15 @@ export const MonitoramentoAjuste: React.FC = () => {
       else if (jornada) situacao = 'incompleta';
       else if (escalasDia.length && data < hoje) situacao = 'sem_registro';
       else situacao = 'sem_escala';
-      const totalMin = jornada ? totalTrabalhado(jornada) : null;
+      // Dobra/plantões seguidos: o total do dia soma todas as jornadas (não só a primeira)
+      const totais = js.map(totalTrabalhado).filter((t): t is number => t != null);
+      const totalMin = totais.length ? totais.reduce((a, b) => a + b, 0) : (jornada ? totalTrabalhado(jornada) : null);
+      const ultima = [...js].reverse().find((j) => j.saida) ?? jornada;
       const previsto = horarioPrevisto(data, escalasDia, alocacoes, jornada);
       // Regra do cliente (2026-12-14): o que passar do horário cadastrado é excedente; o que ficar abaixo, atraso
       const dif = totalMin != null && previsto ? totalMin - previsto.minutos : null;
       return {
-        data, jornada, extras: Math.max(0, js.length - 1), escalas: escalasDia, ajuste, totalMin, situacao, previsto,
+        data, jornada, ultima, extras: Math.max(0, js.length - 1), escalas: escalasDia, ajuste, totalMin, situacao, previsto,
         excedenteMin: dif == null ? null : Math.max(0, dif),
         atrasoMin: dif == null ? null : Math.max(0, -dif),
       };
@@ -478,7 +483,14 @@ export const MonitoramentoAjuste: React.FC = () => {
                     <td>{j?.entrada ? horaDe(j.entrada) : '—'}</td>
                     <td>{ref?.ini ? horaDe(ref.ini) : '—'}</td>
                     <td>{ref?.fim ? horaDe(ref.fim) : '—'}</td>
-                    <td>{j?.saida ? horaDe(j.saida) : '—'}{j?.saida && j.entrada && horaDe(j.saida) < horaDe(j.entrada) ? <small className="aj-sub"> (+1)</small> : null}</td>
+                    <td title="(+1) = saída no dia seguinte">{(() => {
+                      const u = l.ultima;
+                      if (!u?.saida) return '—';
+                      const d = parseDataHoraServidor(u.saida.timestamp_dispositivo);
+                      const dataSaida = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                      const diaSeguinte = dataSaida > l.data;
+                      return <>{horaDe(u.saida)}{diaSeguinte ? <small className="aj-sub"> (+1)</small> : null}</>;
+                    })()}</td>
                     <td>{l.totalMin != null ? fmtMin(l.totalMin) : '—'}</td>
                     <td className={l.excedenteMin ? 'aj-excedente' : 'aj-sub'}>{l.excedenteMin != null ? fmtMin(l.excedenteMin) : '—'}</td>
                     <td className={l.atrasoMin ? 'aj-atraso' : 'aj-sub'}>{l.atrasoMin != null ? fmtMin(l.atrasoMin) : '—'}</td>
