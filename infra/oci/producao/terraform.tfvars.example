@@ -1,0 +1,56 @@
+# Copie para terraform.tfvars (que NÃO vai para o git) e preencha.
+tenancy_ocid = "ocid1.tenancy.oc1..xxxxxxxx"
+regiao       = "sa-saopaulo-1"
+regiao_home  = "sa-saopaulo-1" # Governance > Tenancy Details > Home Region
+perfil_oci   = "DEFAULT"
+
+# Rede nova (o plan para se sobrepor alguma rede existente)
+vcn_cidr = "10.10.0.0/16"
+
+# Chave pública SSH da VM (gere com: ssh-keygen -t ed25519 -f ~/.ssh/coop-oci)
+ssh_public_key_arquivo = "~/.ssh/coop-oci.pub"
+
+# VM única das cooperativas (cenário Recomendado: 2 OCPU / 16 GB / 100 GB)
+vm_ocpus      = 2
+vm_memoria_gb = 16
+vm_disco_gb   = 100
+
+# Começa só com a ATESA. Para incluir as outras, descomente a entrada:
+# o plan cria só os recursos dela, sem alterar a ATESA.
+cooperativas = {
+  atesa = {
+    nome     = "ATESA"
+    porta    = 8081
+    dominios = ["atesa.oci.connectortech.com.br"]
+    # certificado_arquivo        = "~/certificados/atesa/cert.pem"
+    # certificado_chave_arquivo  = "~/certificados/atesa/chave.pem"
+    # certificado_cadeia_arquivo = "~/certificados/atesa/cadeia.pem"
+    # em_manutencao = true   # página de manutenção só para a ATESA
+
+    # Acesso do cliente ao console (somente leitura, só o compartimento da ATESA).
+    # Criar usuário envia convite à pessoa: preencher só quando combinado com a ATESA.
+    # usuarios_cliente      = [{ nome = "Fulano (TI ATESA)", email = "ti@atesa.exemplo" }]
+    # emails_alerta_cliente = ["ti@atesa.exemplo"]
+  }
+  # goldcooper = {
+  #   nome     = "GOLDCOOPER"
+  #   porta    = 8082
+  #   dominios = ["goldcooper.oci.connectortech.com.br"]
+  # }
+  # deltacooper = {
+  #   nome     = "DELTACOOPER"
+  #   porta    = 8083
+  #   dominios = ["deltacooper.oci.connectortech.com.br"]
+  # }
+}
+
+# IP fixo do escritório/VPN que pode abrir sessão no Bastion
+bastion_ips_permitidos = ["200.200.200.200/32"]
+
+# Quem recebe alertas de queda, CPU e orçamento
+emails_alerta = ["suporte@exemplo.com.br"]
+
+# "registrar" nas primeiras semanas; "bloquear" depois de revisar os logs do WAF
+waf_modo = "registrar"
+
+orcamento_mensal_usd = 300

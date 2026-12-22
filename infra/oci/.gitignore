@@ -1,0 +1,13 @@
+# Estado do Terraform contém a senha do MySQL: nunca versionar.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+terraform.tfvars
+*.auto.tfvars
+# Certificados e chaves
+*.pem
+*.key
+*.pfx
+*.p12

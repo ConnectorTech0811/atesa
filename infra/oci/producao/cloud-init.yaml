@@ -1,0 +1,29 @@
+#cloud-config
+# Preparação mínima da VM. A publicação das cooperativas é feita depois
+# (manual ou pela esteira OCI DevOps), não aqui.
+timezone: America/Sao_Paulo
+package_update: true
+
+write_files:
+  - path: /opt/cooperativas/LEIA-ME.txt
+    content: |
+      Uma pasta por cooperativa: /opt/cooperativas/<cooperativa>
+      Cada uma roda no próprio container, na própria porta (8081 ATESA, 8082 Goldcooper,
+      8083 Deltacooper), com limite de CPU e memória (cpus/mem_limit no compose).
+      Manutenção de uma cooperativa: parar/atualizar só o container dela.
+
+runcmd:
+  - dnf -y update --security
+  - dnf -y install dnf-plugins-core
+  - dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+  - dnf -y install docker-ce docker-ce-cli containerd.io docker-compose-plugin
+  - systemctl enable --now docker
+  - usermod -aG docker opc
+  # O Oracle Linux vem com firewalld ligado: libera só as portas das cooperativas.
+  - firewall-cmd --permanent --add-port=${porta_min}-${porta_max}/tcp
+  - firewall-cmd --reload
+  - dnf -y install dnf-automatic
+  # Atualizações de segurança são baixadas, não aplicadas sozinhas:
+  # reiniciar a VM afeta as 3 cooperativas, então isso é feito em janela combinada.
+  - sed -i 's/^upgrade_type.*/upgrade_type = security/; s/^apply_updates.*/apply_updates = no/; s/^download_updates.*/download_updates = yes/' /etc/dnf/automatic.conf
+  - systemctl enable --now dnf-automatic.timer

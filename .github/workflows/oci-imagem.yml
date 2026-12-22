@@ -1,0 +1,78 @@
+# ============================================================
+# Esteira da OCI: a cada push na main, gera a imagem da aplicação e publica
+# no GitHub Container Registry (ghcr.io/<repo>:main e :<commit>).
+# A VM da OCI confere a imagem :main a cada 2 minutos e, se mudou, atualiza
+# o container de cada cooperativa (infra/oci/vm/atualizar.sh), com volta
+# automática à versão anterior se a nova não responder em /api/health.
+# A Vercel continua com o deploy dela, independente desta esteira.
+# ============================================================
+name: OCI - imagem da aplicação
+
+on:
+  push:
+    branches: [main, oci-producao]
+    paths-ignore:
+      - 'docs/**'
+      - 'infra/oci/producao/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: oci-imagem
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  imagem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Nome e tags da imagem
+        id: nome
+        run: |
+          IMAGEM="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "imagem=$IMAGEM" >> "$GITHUB_OUTPUT"
+          # Só a main vira ":main" (a tag que a VM acompanha); outras branches geram só a do commit.
+          {
+            echo "tags<<FIM"
+            echo "$IMAGEM:$GITHUB_SHA"
+            if [ "$GITHUB_REF_NAME" = "main" ]; then echo "$IMAGEM:main"; fi
+            echo "FIM"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Gerar e publicar (linux/amd64, a VM é E5 x86)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          build-args: VERSAO=${{ github.sha }}
+          tags: ${{ steps.nome.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Teste rápido da imagem
+        run: |
+          docker run -d --name teste -p 3000:3000 -e DB_HOST=127.0.0.1 "${{ steps.nome.outputs.imagem }}:${{ github.sha }}"
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3000/api/health; then echo; exit 0; fi
+            sleep 2
+          done
+          docker logs teste
+          exit 1
