@@ -79,7 +79,8 @@ resource "oci_waf_web_app_firewall_policy" "prod" {
         name               = "manutencao"
         action_name        = "manutencao"
         condition_language = "JMESPATH"
-        condition          = join(" || ", [for d in local.dominios_em_manutencao : "i_equals(http.request.host, '${d}')"])
+        # O desafio do Let's Encrypt passa mesmo em manutenção (emissão/renovação do HTTPS).
+        condition = "(${join(" || ", [for d in local.dominios_em_manutencao : "i_equals(http.request.host, '${d}')"])}) && !starts_with(http.request.url.path, '/.well-known/acme-challenge/')"
       }
     }
   }

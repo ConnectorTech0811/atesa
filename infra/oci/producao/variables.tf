@@ -43,8 +43,10 @@ variable "cooperativas" {
     certificado_arquivo        = optional(string, "")
     certificado_chave_arquivo  = optional(string, "")
     certificado_cadeia_arquivo = optional(string, "")
-    mysql_storage_gb           = optional(number, 50)
-    em_manutencao              = optional(bool, false) # true = página de manutenção só para ela
+    # Certificado no serviço de Certificados da OCI (emitido/renovado pela VM: infra/oci/vm/certificado.sh)
+    certificado_oci_id = optional(string, "")
+    mysql_storage_gb   = optional(number, 50)
+    em_manutencao      = optional(bool, false) # true = página de manutenção só para ela
 
     # Acesso do cliente ao console da OCI (só o compartimento dele).
     # Criar usuário dispara e-mail/convite para a pessoa: preencher só quando combinado.

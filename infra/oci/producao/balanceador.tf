@@ -17,9 +17,14 @@ locals {
     }
   ]...)
 
-  coops_com_certificado = {
+  # Certificado por arquivo (enviado pelo Terraform) ou do serviço de Certificados da OCI.
+  coops_cert_arquivo = {
     for k, c in var.cooperativas : k => c
     if c.certificado_arquivo != "" && c.certificado_chave_arquivo != ""
+  }
+  coops_com_certificado = {
+    for k, c in var.cooperativas : k => c
+    if contains(keys(local.coops_cert_arquivo), k) || c.certificado_oci_id != ""
   }
 }
 
@@ -72,7 +77,7 @@ resource "oci_load_balancer_hostname" "coop" {
 }
 
 resource "oci_load_balancer_certificate" "coop" {
-  for_each           = local.coops_com_certificado
+  for_each           = local.coops_cert_arquivo
   load_balancer_id   = oci_load_balancer_load_balancer.prod.id
   certificate_name   = "cert-${each.key}"
   public_certificate = file(pathexpand(each.value.certificado_arquivo))
@@ -127,8 +132,11 @@ resource "oci_load_balancer_listener" "https" {
   hostname_names           = [for h, v in local.hostnames : oci_load_balancer_hostname.coop[h].name if v.coop == each.key]
 
   ssl_configuration {
-    certificate_name        = oci_load_balancer_certificate.coop[each.key].certificate_name
+    certificate_name        = contains(keys(local.coops_cert_arquivo), each.key) ? oci_load_balancer_certificate.coop[each.key].certificate_name : null
+    certificate_ids         = each.value.certificado_oci_id != "" ? [each.value.certificado_oci_id] : null
     verify_peer_certificate = false
+    protocols               = ["TLSv1.2", "TLSv1.3"]
+    cipher_suite_name       = "oci-default-http2-tls-12-13-ssl-cipher-suite-v1"
   }
 
   connection_configuration {
