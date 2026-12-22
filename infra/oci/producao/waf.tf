@@ -70,18 +70,17 @@ resource "oci_waf_web_app_firewall_policy" "prod" {
     }
   }
 
-  dynamic "request_access_control" {
-    for_each = length(local.dominios_em_manutencao) > 0 ? [1] : []
-    content {
-      default_action_name = "permitir"
-      rules {
-        type               = "ACCESS_CONTROL"
-        name               = "manutencao"
-        action_name        = "manutencao"
-        condition_language = "JMESPATH"
-        # O desafio do Let's Encrypt passa mesmo em manutenção (emissão/renovação do HTTPS).
-        condition = "(${join(" || ", [for d in local.dominios_em_manutencao : "i_equals(http.request.host, '${d}')"])}) && !starts_with(http.request.url.path, '/.well-known/acme-challenge/')"
-      }
+  # Regra sempre presente: o provider não remove blocos/regras que somem do código.
+  # Sem cooperativa em manutenção, ela aponta para um domínio inexistente (nunca dispara).
+  request_access_control {
+    default_action_name = "permitir"
+    rules {
+      type               = "ACCESS_CONTROL"
+      name               = "manutencao"
+      action_name        = "manutencao"
+      condition_language = "JMESPATH"
+      # O desafio do Let's Encrypt passa mesmo em manutenção (emissão/renovação do HTTPS).
+      condition = "(${join(" || ", [for d in(length(local.dominios_em_manutencao) > 0 ? local.dominios_em_manutencao : ["nenhuma-em-manutencao.invalid"]) : "i_equals(http.request.host, '${d}')"])}) && !starts_with(http.request.url.path, '/.well-known/acme-challenge/')"
     }
   }
 
