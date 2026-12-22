@@ -25,7 +25,8 @@ RUN npm run build
 FROM node:22-alpine AS dependencias
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+# npm install (como a Vercel): o package-lock.json da raiz não está em sincronia com o package.json
+RUN npm install --omit=dev --no-audit --no-fund
 
 # --- final ---
 FROM node:22-alpine

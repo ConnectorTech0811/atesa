@@ -17,10 +17,10 @@ case "$ACAO" in
     mkdir -p "$BIN"
     install -m 755 "$ORIGEM/atualizar.sh" "$ORIGEM/certificado.sh" "$BIN/"
     # certbot (EPEL) e OCI CLI (para gravar o certificado na OCI)
-    dnf -y install oracle-epel-release-el9 >/dev/null
-    dnf -y install certbot >/dev/null
-    dnf -y install oraclelinux-developer-release-el9 >/dev/null || true
-    dnf -y install python39-oci-cli >/dev/null 2>&1 || dnf -y install oci-cli >/dev/null 2>&1 || pip3 install --quiet oci-cli
+    # (no Oracle Linux 9 ficam nos repositórios ol9_developer*, desligados por padrão)
+    dnf -y --enablerepo=ol9_developer_EPEL install certbot >/dev/null
+    dnf -y --enablerepo=ol9_developer --enablerepo=ol9_developer_EPEL install python39-oci-cli >/dev/null
+    dnf -y install mysql >/dev/null
     systemctl enable --now certbot-renew.timer
     cat > /etc/systemd/system/coop-atualizar@.service <<'EOF'
 [Unit]

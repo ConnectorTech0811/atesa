@@ -18,6 +18,22 @@ resource "random_password" "mysql_admin" {
   min_special      = 2
 }
 
+# Mesmo comportamento do MySQL atual da HostGator (5.7): modo não estrito,
+# horário de Brasília (o sistema usa NOW()/CURDATE()) e pacotes de até 256 MB.
+resource "oci_mysql_mysql_configuration" "coop" {
+  compartment_id = local.compartimento_id
+  shape_name     = var.mysql_shape
+  display_name   = "mysql-config-${local.prefixo}"
+  description    = "Compatível com a HostGator: sql_mode não estrito, fuso -03:00, max_allowed_packet 256 MB"
+  defined_tags   = local.tag_compartilhado
+
+  variables {
+    sql_mode           = "NO_ENGINE_SUBSTITUTION"
+    time_zone          = "-03:00"
+    max_allowed_packet = 268435456
+  }
+}
+
 resource "oci_mysql_mysql_db_system" "coop" {
   for_each            = var.cooperativas
   compartment_id      = local.coop_compartimento[each.key]
@@ -29,6 +45,7 @@ resource "oci_mysql_mysql_db_system" "coop" {
   is_highly_available = false
   admin_username      = "${each.key}_admin"
   admin_password      = random_password.mysql_admin[each.key].result
+  configuration_id    = oci_mysql_mysql_configuration.coop.id
   crash_recovery      = "ENABLED"
   defined_tags        = local.tag_coop[each.key]
   freeform_tags       = merge(local.freeform_tags, { cooperativa = each.key })

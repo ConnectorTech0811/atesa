@@ -69,6 +69,8 @@ resource "oci_identity_policy" "prod" {
       "Allow dynamic-group ${local.prefixo}-prod-vms to read secret-bundles in compartment ${local.nome_compartimento}",
       "Allow dynamic-group ${local.prefixo}-prod-vms to read buckets in compartment ${local.nome_compartimento}",
       "Allow dynamic-group ${local.prefixo}-prod-vms to manage objects in compartment ${local.nome_compartimento}",
+      # HTTPS: a VM emite/renova no Let's Encrypt e grava o certificado na OCI (infra/oci/vm/certificado.sh).
+      "Allow dynamic-group ${local.prefixo}-prod-vms to manage leaf-certificate-family in compartment ${local.nome_compartimento}",
     ] : []
   )
 }
