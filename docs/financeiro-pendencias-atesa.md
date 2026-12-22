@@ -89,4 +89,14 @@ Ver `docs/nfse-integracao-viabilidade.md` e as pendências listadas na entrega a
 **A confirmar / pendente:** IRRF não é calculado pelo sistema (só referência da remuneração importada ou lançamento manual);
 rubricas de bonificação, reembolso e seguro de vida sem código; liberação por cliente para cooperado com vários clientes;
 CPF do beneficiário do seguro (ver com Benefícios); plano de contas e classificação financeira (Michelle/Allisson);
-regime de competência ou caixa (Allisson); relatórios nos modelos enviados.
+regime de competência ou caixa (Allisson).
+
+### Implementado depois (22/12/2026, segunda parte)
+
+| Resposta do Caio | Implementação | A confirmar |
+|---|---|---|
+| Juros e multa na baixa: "SIM, MAS PRECISAMOS TER OPÇÃO DE ISENTAR" | Calculados na baixa manual pela data do pagamento; isenção com motivo obrigatório e auditada. Percentuais em Taxas e Impostos → "Juros e multa por atraso" | **Percentuais de multa e de juros** (hoje em branco = nada cobrado); forma de cálculo usada: multa uma vez sobre o saldo, juros simples por dia (juros ao mês ÷ 30) |
+| Cancelar e substituir NFS-e: "GESTOR FINANCEIRO" | Item restrito "Gestor financeiro: cancelar e substituir NFS-e" (Permissões e Grupos), só Administrador ou concessão explícita. Substituir cancela a nota e cria a substituta em rascunho, levando as cobranças | Quem recebe o item; o cancelamento na prefeitura segue pelo portal |
+| Extrato: "OFX para todos os bancos" | Aba Financeiro → Extratos (OFX): importação por conta, sem duplicar lançamentos; conciliação com recebimentos, lotes e contas a pagar ou justificativa; sugestão só com candidato único | — |
+| Retorno de cobrança: Itaú e Bradesco CNAB 240 | Leitura dos segmentos T/U pelos manuais oficiais dos bancos (só liquidações) | **Homologação com um arquivo de retorno real de cada banco** |
+| Modelos de relatório enviados | 7 relatórios com as colunas dos modelos em Relatórios Financeiros: Contas a Pagar, Contas a Receber, Pagamentos Cooperados, Mapa de Notas, IR, Relação Geral de Repasse e Fluxo Financeiro | Colunas sem informação no sistema saem em branco (listadas no próprio relatório); correspondência das colunas do Mapa (PROD, AJCUSTO etc.) |

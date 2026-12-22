@@ -15,6 +15,14 @@ const CONFIG: Record<string, { filtro: TipoFiltro; rotuloDatas?: string; status?
   pagamentos_cooperados: { filtro: 'competencias', extra: 'tipo_pagamento', status: [{ valor: 'em_preparacao,retido,rejeitado', rotulo: 'Não liberados' }, { valor: 'liberado,em_lote', rotulo: 'Liberados' }, { valor: 'pago', rotulo: 'Pagos' }] },
   contas_pagar: { filtro: 'datas', rotuloDatas: 'Vencimento', categoria: true, status: [{ valor: 'aguardando_aprovacao,aprovada,programada', rotulo: 'Em aberto' }, { valor: 'paga', rotulo: 'Paga' }, { valor: 'rejeitada', rotulo: 'Rejeitada' }, { valor: 'cancelada', rotulo: 'Cancelada' }] },
   consolidacao: { filtro: 'competencias' },
+  // Modelos enviados pela ATESA (2026-12-22)
+  modelo_contas_pagar: { filtro: 'datas', rotuloDatas: 'Vencimento' },
+  modelo_contas_receber: { filtro: 'datas', rotuloDatas: 'Vencimento' },
+  modelo_pagamentos_cooperados: { filtro: 'competencias' },
+  modelo_mapa_notas: { filtro: 'datas', rotuloDatas: 'Emissão' },
+  modelo_ir: { filtro: 'competencias' },
+  modelo_relacao_repasse: { filtro: 'competencias' },
+  modelo_fluxo_financeiro: { filtro: 'datas', rotuloDatas: 'Movimento' },
 };
 
 const ORIGENS: Record<string, string> = { retorno: 'Retorno bancário', manual: 'Baixa manual' };

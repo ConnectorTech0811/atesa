@@ -245,6 +245,14 @@ const PERMISSAO_RELATORIO = {
   pagamentos_cooperados: [[podeAcessarItemFinanceiro, 'financeiro.pagamentos']],
   contas_pagar: [[podeAcessarItemFinanceiro, 'financeiro.contas_pagar']],
   consolidacao: [[podeAcessarItemFinanceiro, 'financeiro.consolidacao']],
+  // Modelos da ATESA (2026-12-22)
+  modelo_contas_pagar: [[podeAcessarItemFinanceiro, 'financeiro.contas_pagar']],
+  modelo_contas_receber: [REC],
+  modelo_pagamentos_cooperados: [[podeAcessarItemFinanceiro, 'financeiro.pagamentos']],
+  modelo_mapa_notas: [FAT, REC],
+  modelo_ir: [[podeAcessarItemFinanceiro, 'financeiro.pagamentos'], [podeAcessarItemFinanceiro, 'financeiro.lancamentos']],
+  modelo_relacao_repasse: [[podeAcessarItemFinanceiro, 'financeiro.pagamentos'], [podeAcessarItemFinanceiro, 'financeiro.lancamentos']],
+  modelo_fluxo_financeiro: [REC],
 };
 const relatoriosPermitidos = (req) => Object.keys(RELATORIOS).filter((t) => PERMISSAO_RELATORIO[t].some(([fn, item]) => fn(req, item)));
 const exigirAlgumRelatorio = (req, res, next) => {

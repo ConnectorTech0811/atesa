@@ -7,6 +7,7 @@
 // colunas e formatos seguem o padrão do sistema até a validação com o cliente.
 import { pool } from '../config/database.js';
 import { r2, erro, garantirEstruturaPagamentos } from './financeiroComum.js';
+import { RELATORIOS_MODELO, GERADORES_MODELO } from './relatoriosModelosAtesa.js';
 
 const COMPETENCIA = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -22,6 +23,8 @@ export const RELATORIOS = {
   pagamentos_cooperados: 'Pagamentos dos cooperados',
   contas_pagar: 'Contas a pagar',
   consolidacao: 'Consolidação por competência',
+  // Modelos enviados pela ATESA (2026-12-22)
+  ...RELATORIOS_MODELO,
 };
 
 const iso = (d) => (d ? String(d).slice(0, 10) : null);
@@ -707,9 +710,12 @@ const GERADORES = {
 };
 
 export async function gerarRelatorio(tipo, filtros) {
+  const modelo = GERADORES_MODELO[tipo];
   const fn = GERADORES[tipo];
-  if (!fn) throw erro(404, 'Relatório inexistente.');
+  if (!fn && !modelo) throw erro(404, 'Relatório inexistente.');
   await garantirEstruturaPagamentos();
-  const r = await fn(filtros ?? {});
+  const r = modelo
+    ? await modelo.fn(modelo.filtro === 'competencias' ? intervaloCompetencias(filtros ?? {}) : intervaloDatas(filtros ?? {}))
+    : await fn(filtros ?? {});
   return { tipo, gerado_em: new Date().toISOString(), ...r };
 }
