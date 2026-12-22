@@ -6,6 +6,7 @@
 // nenhuma alteração) + os arquivos de frontend/dist, com as mesmas regras do
 // vercel.json (cabeçalhos do sw.js e volta para o index.html).
 // ============================================================
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -37,9 +38,26 @@ servidor.use(express.static(dist, {
   },
 }));
 
+// Marca da cooperativa (mesma imagem para todas): MARCA_NOME e MARCA_LOGO no .env da cooperativa.
+// Sem MARCA_NOME, o index.html vai como foi gerado (ATESA).
+const marca = process.env.MARCA_NOME ? { nome: process.env.MARCA_NOME, logo: process.env.MARCA_LOGO || '' } : null;
+let indexHtml = null;
+function paginaInicial() {
+  if (indexHtml) return indexHtml;
+  let html = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
+  if (marca) {
+    const json = JSON.stringify(marca).replace(/</g, '\\u003c');
+    const titulo = marca.nome.replace(/[<>&"]/g, '');
+    html = html.replace(/<title>[^<]*<\/title>/, `<title>${titulo}</title>`)
+      .replace('</head>', `<script>window.__MARCA__=${json};</script></head>`);
+  }
+  indexHtml = html;
+  return html;
+}
+
 servidor.get('*', (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
-  res.sendFile(path.join(dist, 'index.html'));
+  res.type('html').send(paginaInicial());
 });
 
 const http = servidor.listen(porta, () => {

@@ -177,7 +177,7 @@ export const CONFIG_PADRAO_ATESA = Object.freeze({
   nat_rubr_remuneracao: '3520',
 });
 
-// Enquanto a ATESA homologa (testes da Edilene), o sistema só fala com a Produção Restrita (ambiente 2).
+// Enquanto a ATESA homologa (testes da Edilaine), o sistema só fala com a Produção Restrita (ambiente 2).
 // Produção (1) só com ESOCIAL_LIBERAR_PRODUCAO=true no ambiente — nunca pela tela.
 export const AMBIENTE_TESTE = 2;
 export function producaoLiberada() {
@@ -188,7 +188,9 @@ export async function obterConfig() {
   const [[cfg]] = await pool.query(`SELECT * FROM esocial_config WHERE id = 1`);
   if (!cfg) return cfg;
   const efetiva = { ...cfg };
-  for (const [k, v] of Object.entries(CONFIG_PADRAO_ATESA)) {
+  // Os padrões são os da ATESA: na OCI, Goldcooper e Deltacooper (COOPERATIVA=<coop>) usam só o que estiver salvo
+  const ehAtesa = !process.env.COOPERATIVA || process.env.COOPERATIVA === 'atesa';
+  for (const [k, v] of Object.entries(ehAtesa ? CONFIG_PADRAO_ATESA : {})) {
     if (efetiva[k] === null || efetiva[k] === undefined || efetiva[k] === '') efetiva[k] = v;
   }
   if (!producaoLiberada()) efetiva.ambiente = AMBIENTE_TESTE;
