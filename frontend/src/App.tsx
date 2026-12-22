@@ -113,6 +113,10 @@ const App: React.FC = () => (
           <Route exact path="/dashboard/juridico">
             <DashboardLayout />
           </Route>
+          {/* Sem esta rota, abrir ou recarregar (F5) /dashboard/apontamento deixava a tela em branco */}
+          <Route exact path="/dashboard/apontamento">
+            <DashboardLayout />
+          </Route>
           <Route exact path="/">
             <Redirect to="/login" />
           </Route>
