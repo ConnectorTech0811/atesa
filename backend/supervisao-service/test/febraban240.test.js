@@ -40,8 +40,8 @@ test('Bradesco: crédito em conta no leiaute 089/045 com convênio, DV da agênc
   assert.equal(l[5].slice(17, 29), '000001000006');
 });
 
-test('Santander: só crédito em conta, tipo 30 e convênio 0033 + agência + número', () => {
-  const conta = { ...CONTA, agencia: '2200', convenio: '00332200008300491072' };
+test('Santander: crédito em conta (folha 30), TED (fornecedores 20) e convênio 0033 + agência + número', () => {
+  const conta = { ...CONTA, agencia: '2200', convenio: '00332200008300491072', tipo_pagamento: '30', tipo_pagamento_outros: '20' };
   assert.deepEqual(problemasContaPagadora(conta, '033'), []);
   assert.ok(problemasContaPagadora({ ...conta, convenio: '12345' }, '033').length > 0);
   const l = linhas(gerarRemessa({
@@ -50,7 +50,17 @@ test('Santander: só crédito em conta, tipo 30 e convênio 0033 + agência + n�
   }));
   assert.equal(l[1].slice(8, 16), 'C3001031');
   assert.equal(l[2].slice(23, 43), '01682 0000010052656 ');
-  assert.deepEqual(problemasItem('033')(fav({ codigo_banco: '237' }), 'ted').length > 0, true);
+  // TED (manual Pagamento a Fornecedores V11.7): tipo 20, forma 41, câmara 018, finalidade 00010
+  const ted = linhas(gerarRemessa({
+    banco: '033', lote: { id: 2, modalidade: 'ted' }, itens: [{ item_id: 1, valor: 100, favorecido: fav({ codigo_banco: '237', agencia: '1234', conta: '55555', digito: '1' }) }],
+    conta, dataPagamento: '2026-12-03', nsa: 12,
+  }));
+  assert.equal(ted[0].slice(163, 166), '060');
+  assert.equal(ted[1].slice(8, 16), 'C2041031');
+  assert.equal(ted[2].slice(17, 20), '018');
+  assert.equal(ted[2].slice(219, 224), '00010');
+  assert.deepEqual(problemasItem('033')(fav({ codigo_banco: '237' }), 'ted'), []);
+  assert.ok(problemasItem('033')(fav({ codigo_banco: '033' }), 'ted').length > 0);
 });
 
 test('Sicredi: TED com câmara 018 e finalidade; PIX com câmara 009 e chave no segmento B', () => {

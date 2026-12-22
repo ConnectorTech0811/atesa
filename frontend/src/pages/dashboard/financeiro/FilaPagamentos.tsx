@@ -455,7 +455,7 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
           <div>
             <h3 className="table-card-title">Lotes de pagamento / remessas</h3>
             <p style={{ margin: '4px 0 0 0', fontSize: 13, color: '#64748b' }}>
-              Remessa CNAB 240 e leitura automática do retorno: Itaú, Bradesco, Santander (folha) e Sicredi. O arquivo é baixado aqui e enviado pelo internet banking.
+              Remessa CNAB 240 e leitura automática do retorno: Itaú, Bradesco, Santander e Sicredi. O arquivo é baixado aqui e enviado pelo internet banking.
               Cada pagamento só fica "pago" com o retorno do banco ou a confirmação do item. Um pagamento não pode estar em dois lotes ativos.
             </p>
             {contasBancos.filter((c) => c.problemas.length > 0).map((c) => (
