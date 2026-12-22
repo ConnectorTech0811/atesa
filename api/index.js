@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { createHash } from 'node:crypto';
 import { verificarToken } from '../backend/gateway/src/verificarToken.js';
 import { restringirPorPerfil } from '../backend/shared/src/restricoesPerfil.js';
 
@@ -86,12 +87,24 @@ const portalLimiter = rateLimit({
   message: { erro: 'Muitas requisições ao portal. Aguarde um momento e tente novamente.' },
 });
 
-/** Rotas gerais da API: 180 req/min (3 req/s por IP) — amplo para navegação legítima e dashboards. */
+/**
+ * Rotas gerais da API: 180 req/min por padrão (RATE_LIMIT_API_MAX muda o valor).
+ * Conta por usuário logado (token) e, sem login, por IP: vários usuários no mesmo escritório
+ * saem pelo mesmo IP. Na Vercel o limite ficava dividido entre várias instâncias; num servidor
+ * único (OCI) a contagem é toda num processo, por isso lá o limite é maior (2026-12-22).
+ */
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minuto
-  max: 180,
+  max: Number(process.env.RATE_LIMIT_API_MAX) || 180,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: (req) => {
+    const auth = req.headers.authorization || '';
+    if (auth.startsWith('Bearer ') && auth.length > 20) {
+      return 'u:' + createHash('sha256').update(auth.slice(7)).digest('hex').slice(0, 32);
+    }
+    return ipKeyGenerator(req.ip || '');
+  },
   message: { erro: 'Muitas requisições em pouco tempo. Aguarde um momento e tente novamente.' },
   skip: (req) => req.path === '/api/health' || req.path === '/health',
 });
