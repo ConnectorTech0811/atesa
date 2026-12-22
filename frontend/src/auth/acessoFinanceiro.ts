@@ -12,11 +12,12 @@ export const ITENS_FINANCEIRO = [
   'financeiro.lancamentos',
   'financeiro.pagamentos',
   'financeiro.excecao_pagamento',
+  'financeiro.gestor_nfse',
   'financeiro.contas_pagar',
   'financeiro.contas_aprovar',
   'financeiro.consolidacao',
 ] as const;
-export const ITENS_FINANCEIRO_RESTRITOS = ['financeiro.excecao_pagamento'];
+export const ITENS_FINANCEIRO_RESTRITOS = ['financeiro.excecao_pagamento', 'financeiro.gestor_nfse'];
 
 export function calcularAcessoFinanceiro(perfil: string | undefined, p: Record<string, boolean>, item = 'financeiro.recebimentos'): boolean {
   if (perfil === 'escalista') return false; // perfil restrito às Escalas

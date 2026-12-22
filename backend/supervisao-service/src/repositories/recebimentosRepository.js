@@ -1,7 +1,8 @@
 // ── Recebimentos: retorno bancário, baixa manual autorizada, vínculo e estorno ─
 // Fluxo do retorno: importar (valida, impede arquivo duplicado, classifica e guarda o arquivo)
 // → conferir a prévia → processar (gera os recebimentos e atualiza as cobranças) ou descartar.
-// Juros/multa não são presumidos: valor acima do saldo fica como "divergente" para análise.
+// Juros e multa: calculados na baixa manual pelos percentuais de Taxas e Impostos, com opção de isentar
+// (encargosCobranca.js); no retorno vale o que o banco informar. Principal acima do saldo fica "divergente".
 import { pool } from '../config/database.js';
 import {
   r2, erro, texto, numero, dataISO, emTransacao, garantirEstruturaFinanceira, auditarFin,
@@ -9,6 +10,7 @@ import {
 } from './financeiroComum.js';
 import { analisarArquivoRetorno, classificarPagamentos, COLUNAS_CSV } from './retornoBancario.js';
 import { atualizarSituacaoCobranca } from './notasCobrancasRepository.js';
+import { calcularEncargos, lerPercentuaisEncargos } from './encargosCobranca.js';
 
 const CLASSES_VINCULADAS = ['integral', 'parcial', 'a_maior'];
 
@@ -233,23 +235,42 @@ export async function registrarBaixaManual(cobrancaId, dados, usuario) {
     if (!c) throw erro(404, 'Cobrança não encontrada.');
     if (c.status === 'cancelada') throw erro(409, 'Cobrança cancelada.');
     const saldo = r2(Number(c.valor) - Number(c.valor_recebido));
-    if (r2(valor) > saldo && !dados.confirmarValorMaior) {
-      throw erro(409, `O valor informado (R$ ${r2(valor).toFixed(2)}) é maior que o saldo da cobrança (R$ ${saldo.toFixed(2)}). Confirme para registrar como divergente.`, { codigo: 'VALOR_MAIOR_QUE_SALDO' });
+    // Juros e multa na data do pagamento, salvo isenção justificada
+    const calc = calcularEncargos({ saldo, vencimento: c.vencimento, dataPagamento: dataPag, ...(await lerPercentuaisEncargos(conn)) });
+    const isentar = dados.isentarEncargos === true || dados.isentarEncargos === 'true';
+    const motivoIsencao = isentar ? texto(dados.motivoIsencao, 2000) : null;
+    if (isentar && calc.total > 0 && !motivoIsencao) throw erro(400, 'Informe o motivo da isenção de juros e multa.');
+    const multa = isentar ? 0 : calc.multa;
+    const juros = isentar ? 0 : calc.juros;
+    const encargos = r2(multa + juros);
+    if (encargos > 0 && r2(valor) <= encargos) {
+      throw erro(409, `O valor informado não cobre os encargos de atraso (multa R$ ${multa.toFixed(2)} + juros R$ ${juros.toFixed(2)}, ${calc.dias} dia(s)). Informe o valor recebido ou isente os encargos.`, { codigo: 'ENCARGOS_NAO_COBERTOS' });
+    }
+    const principal = r2(valor - encargos);
+    if (principal > saldo && !dados.confirmarValorMaior) {
+      throw erro(409, `O valor informado (R$ ${r2(valor).toFixed(2)}) é maior que o total devido (saldo R$ ${saldo.toFixed(2)}${encargos ? ` + encargos R$ ${encargos.toFixed(2)}` : ''}). Confirme para registrar como divergente.`, { codigo: 'VALOR_MAIOR_QUE_SALDO' });
     }
     const [res] = await conn.query(
-      `INSERT INTO financeiro_recebimentos (cobranca_id, origem, identificador, data_pagamento, data_credito, valor, pagador_nome, motivo,
+      `INSERT INTO financeiro_recebimentos (cobranca_id, origem, identificador, data_pagamento, data_credito, valor, juros, multa, encargos_calculados,
+                                            encargos_isentos, motivo_isencao, pagador_nome, motivo,
                                             autorizado_por_id, autorizado_por_nome, criado_por_id, criado_por_nome)
-       VALUES (?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [c.id, c.nosso_numero || c.codigo, dataPag, dataCred, r2(valor), texto(dados.pagadorNome, 200), mot,
-        usuario.id ?? null, usuario.nome ?? null, usuario.id ?? null, usuario.nome ?? null]
+       VALUES (?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [c.id, c.nosso_numero || c.codigo, dataPag, dataCred, r2(valor), juros, multa, calc.total, isentar && calc.total > 0 ? 1 : 0, motivoIsencao,
+        texto(dados.pagadorNome, 200), mot, usuario.id ?? null, usuario.nome ?? null, usuario.id ?? null, usuario.nome ?? null]
     );
+    if (isentar && calc.total > 0) {
+      await auditarFin(conn, usuario, {
+        entidade: 'recebimento', entidadeId: res.insertId, processoId: c.processo_id, acao: 'isencao_encargos',
+        anterior: { multa: calc.multa, juros: calc.juros, dias_atraso: calc.dias }, novo: { multa: 0, juros: 0 }, motivo: motivoIsencao,
+      });
+    }
     if (comprovante) await salvarDocumento(conn, { entidade: 'recebimento', entidadeId: res.insertId, tipo: 'comprovante', arquivo: comprovante }, usuario);
     await auditarFin(conn, usuario, {
       entidade: 'recebimento', entidadeId: res.insertId, processoId: c.processo_id, acao: 'baixa_manual',
-      novo: { cobranca: c.codigo, valor: r2(valor), data_pagamento: dataPag, comprovante: comprovante?.nome ?? null }, motivo: mot,
+      novo: { cobranca: c.codigo, valor: r2(valor), multa, juros, data_pagamento: dataPag, comprovante: comprovante?.nome ?? null }, motivo: mot,
     });
     const atual = await atualizarSituacaoCobranca(conn, c.id, usuario, 'Baixa manual');
-    return { ok: true, id: res.insertId, status_cobranca: atual.status };
+    return { ok: true, id: res.insertId, status_cobranca: atual.status, encargos: { dias_atraso: calc.dias, multa, juros, isentos: isentar && calc.total > 0 } };
   });
 }
 
@@ -266,7 +287,7 @@ export async function vincularRecebimento(id, { cobrancaId, motivo, confirmarVal
     if (!c) throw erro(404, 'Cobrança não encontrada.');
     if (c.status === 'cancelada') throw erro(409, 'Cobrança cancelada.');
     const saldo = r2(Number(c.valor) - Number(c.valor_recebido));
-    if (r2(r.valor) > saldo && !confirmarValorMaior) {
+    if (r2(r.valor - r.juros - (r.multa || 0)) > saldo && !confirmarValorMaior) {
       throw erro(409, `O recebimento (R$ ${r2(r.valor).toFixed(2)}) é maior que o saldo da cobrança (R$ ${saldo.toFixed(2)}). Confirme para registrar como divergente.`, { codigo: 'VALOR_MAIOR_QUE_SALDO' });
     }
     await conn.query(

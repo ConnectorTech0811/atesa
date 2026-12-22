@@ -111,9 +111,12 @@ export const Financeiro: React.FC = () => {
     }
   };
 
-  const abrirBaixaManual = (c: Cobranca) => setModal({
+  const abrirBaixaManual = (c: Cobranca) => {
+    const encargosHoje = Number(c.multa_hoje || 0) + Number(c.juros_hoje || 0);
+    setModal({
     titulo: `Baixa manual — ${c.codigo}`,
-    descricao: <>Cliente {c.nome_empresa} · valor {moeda(c.valor)} · já recebido {moeda(c.valor_recebido)} · <strong>saldo {moeda(c.saldo)}</strong>. A baixa manual fica registrada em seu nome como autorização.</>,
+    descricao: <>Cliente {c.nome_empresa} · valor {moeda(c.valor)} · já recebido {moeda(c.valor_recebido)} · <strong>saldo {moeda(c.saldo)}</strong>. A baixa manual fica registrada em seu nome como autorização.
+      {encargosHoje > 0 && <><br />Em atraso há {c.dias_atraso} dia(s): multa {moeda(c.multa_hoje ?? 0)} + juros {moeda(c.juros_hoje ?? 0)} se pago hoje. Os encargos são recalculados pela data do pagamento informada e quitados antes do saldo; marque a isenção para não cobrá-los.</>}</>,
     campos: [
       { nome: 'valor', rotulo: 'Valor recebido', tipo: 'numero', obrigatorio: true, largura: 'metade' },
       { nome: 'dataPagamento', rotulo: 'Data do pagamento', tipo: 'data', obrigatorio: true, largura: 'metade' },
@@ -121,15 +124,21 @@ export const Financeiro: React.FC = () => {
       { nome: 'pagadorNome', rotulo: 'Pagador', largura: 'metade' },
       { nome: 'motivo', rotulo: 'Motivo / evidência (ex.: TED identificada no extrato)', tipo: 'textarea', obrigatorio: true },
       { nome: 'comprovante', rotulo: 'Comprovante (PDF/imagem, opcional)', tipo: 'arquivo', aceitar: '.pdf,.png,.jpg,.jpeg' },
+      { nome: 'isentarEncargos', rotulo: 'Isentar juros e multa por atraso', tipo: 'checkbox' },
+      { nome: 'motivoIsencao', rotulo: 'Motivo da isenção (obrigatório ao isentar)', tipo: 'textarea' },
     ],
-    valoresIniciais: { valor: String(Number(c.saldo)).replace('.', ',') },
+    valoresIniciais: { valor: String(Math.round((Number(c.saldo) + encargosHoje) * 100) / 100).replace('.', ',') },
     onConfirmar: async (v) => {
-      await comConfirmacaoValorMaior((confirmarValorMaior) => registrarBaixaManual(c.id, { ...v, comprovante: v.comprovante || undefined, confirmarValorMaior }));
-      showToast('Baixa manual registrada.', 'success');
+      let resposta: Awaited<ReturnType<typeof registrarBaixaManual>> | undefined;
+      await comConfirmacaoValorMaior(async (confirmarValorMaior) => { resposta = await registrarBaixaManual(c.id, { ...v, comprovante: v.comprovante || undefined, confirmarValorMaior }); });
+      const e = resposta?.encargos;
+      showToast(e && (e.multa + e.juros) > 0 ? `Baixa manual registrada, com multa ${moeda(e.multa)} e juros ${moeda(e.juros)} (${e.dias_atraso} dia(s) de atraso).`
+        : e?.isentos ? 'Baixa manual registrada, com juros e multa isentos.' : 'Baixa manual registrada.', 'success');
       await carregarCobrancas();
     },
     onClose: () => setModal(null),
-  });
+    });
+  };
 
   const abrirVinculo = async (r: Recebimento) => {
     let abertas: Cobranca[] = [];

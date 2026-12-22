@@ -30,7 +30,7 @@ export function podeAcessarItemFinanceiro(req, item) {
 }
 
 /** Itens do Financeiro que não vêm liberados por padrão para nenhum perfil além do Administrador. */
-export const ITENS_FINANCEIRO_RESTRITOS = ['financeiro.excecao_pagamento'];
+export const ITENS_FINANCEIRO_RESTRITOS = ['financeiro.excecao_pagamento', 'financeiro.gestor_nfse'];
 
 /** Mesma regra de beneficios-service/src/utils/acessoInterno.js. */
 export function podeVerCooperadoInterno(req) {

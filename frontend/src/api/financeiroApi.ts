@@ -167,6 +167,9 @@ export interface Cobranca {
   valor_recebido: string;
   saldo: string;
   vencida: number;
+  dias_atraso?: number;
+  multa_hoje?: number;
+  juros_hoje?: number;
   observacao: string | null;
   motivo_cancelamento: string | null;
 }
@@ -329,6 +332,7 @@ export const atualizarNota = (id: number, d: Record<string, unknown>) => apiPut<
 export const registrarEmissaoNota = (id: number, d: { numero: string; serie?: string; codigoVerificacao?: string; dataEmissao: string }) => apiPost<{ ok: boolean }>(`${FAT}/notas/${id}/registrar-emissao`, d);
 export const emitirNotaAutomaticamente = (id: number) => apiPost<never>(`${FAT}/notas/${id}/emitir-automatico`, {});
 export const cancelarNota = (id: number, motivo: string) => apiPost<{ ok: boolean }>(`${FAT}/notas/${id}/cancelar`, { motivo });
+export const substituirNota = (id: number, motivo: string) => apiPost<{ ok: boolean; id: number; cobrancas_transferidas: number }>(`${FAT}/notas/${id}/substituir`, { motivo });
 export const anexarDocumentoNota = (id: number, tipo: 'pdf' | 'xml', arquivo: { nomeArquivo: string; conteudoBase64: string }) =>
   apiPost<{ ok: boolean; id: number }>(`${FAT}/notas/${id}/documentos`, { tipo, ...arquivo });
 
@@ -349,7 +353,7 @@ export const importarRetorno = (arquivo: { nomeArquivo: string; conteudoBase64: 
   postComDetalhes<{ ok: boolean; id: number; resumo: RetornoBancario['resumo'] }>(`${FIN}/retornos`, { ...arquivo, bancoCodigo });
 export const processarRetorno = (id: number) => apiPost<{ ok: boolean; recebimentos: number }>(`${FIN}/retornos/${id}/processar`, {});
 export const descartarRetorno = (id: number, motivo: string) => apiPost<{ ok: boolean }>(`${FIN}/retornos/${id}/descartar`, { motivo });
-export const registrarBaixaManual = (cobrancaId: number, d: Record<string, unknown>) => postComDetalhes<{ ok: boolean; status_cobranca: StatusCobranca }>(`${FIN}/cobrancas/${cobrancaId}/baixa-manual`, d);
+export const registrarBaixaManual = (cobrancaId: number, d: Record<string, unknown>) => postComDetalhes<{ ok: boolean; status_cobranca: StatusCobranca; encargos?: { dias_atraso: number; multa: number; juros: number; isentos: boolean } }>(`${FIN}/cobrancas/${cobrancaId}/baixa-manual`, d);
 export const vincularRecebimento = (id: number, d: { cobrancaId: number; motivo: string; confirmarValorMaior?: boolean }) => postComDetalhes<{ ok: boolean }>(`${FIN}/recebimentos/${id}/vincular`, d);
 export const estornarRecebimento = (id: number, motivo: string) => apiPost<{ ok: boolean }>(`${FIN}/recebimentos/${id}/estornar`, { motivo });
 export const listarAuditoriaFinanceiro = (f: { entidade?: string; entidadeId?: number; processoId?: number } = {}) => apiGet<AuditoriaFinanceira[]>(`${FIN}/auditoria${q(f)}`);

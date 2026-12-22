@@ -9,6 +9,7 @@ import {
   r2, erro, texto, numero, dataISO, emTransacao, garantirEstruturaFinanceira, auditarFin,
   decodificarArquivo, salvarDocumento, listarDocumentos,
 } from './financeiroComum.js';
+import { calcularEncargos, lerPercentuaisEncargos } from './encargosCobranca.js';
 
 export const MODOS_INTEGRACAO = ['nao_analisado', 'manual', 'api_nacional', 'webservice_municipal', 'rpa'];
 export const SITUACOES_MUNICIPIO = ['nao_analisado', 'em_analise', 'aguardando_acesso', 'viavel', 'inviavel'];
@@ -25,7 +26,7 @@ const CAMPOS_NOTA = [
 const soDigitos = (v) => String(v ?? '').replace(/\D/g, '');
 
 // ── Regras puras ────────────────────────────────────────────────────────────
-/** Situação da cobrança a partir do total recebido (sem juros/multa presumidos). */
+/** Situação da cobrança a partir do principal recebido (recebido sem juros e multa). */
 export function situacaoCobranca(valor, recebido) {
   const v = r2(valor);
   const r = r2(recebido);
@@ -375,13 +376,19 @@ export async function emitirNotaAutomaticamente(id) {
     + (n.pendencias ? ` Pendências: ${n.pendencias}` : ' Registre a nota emitida no portal da prefeitura.'), { codigo: 'INTEGRACAO_NFSE_INDISPONIVEL' });
 }
 
-export async function cancelarNota(id, { motivo } = {}, usuario) {
+// Cancelar e substituir NFS-e emitida: só o gestor financeiro (resposta do Caio, 2026-12-22), isto é,
+// quem tem o item restrito "financeiro.gestor_nfse" (ou Administrador). Rascunho não é nota fiscal:
+// o próprio Faturamento pode descartar.
+const MSG_GESTOR = 'Somente o gestor financeiro pode cancelar ou substituir uma NFS-e emitida (Permissões e Grupos → "Gestor financeiro: cancelar e substituir NFS-e").';
+
+export async function cancelarNota(id, { motivo } = {}, usuario, { podeGestor = false } = {}) {
   await garantirEstruturaFinanceira();
   const mot = texto(motivo, 2000);
   if (!mot) throw erro(400, 'Informe o motivo do cancelamento.');
   return emTransacao(async (conn) => {
     const n = await carregarNota(conn, id);
     if (n.status === 'cancelada') throw erro(409, 'Nota já cancelada.');
+    if (n.status === 'emitida' && !podeGestor) throw erro(403, MSG_GESTOR);
     const [[{ ativas }]] = await conn.query(
       `SELECT COUNT(*) AS ativas FROM faturamento_cobrancas WHERE nota_id = ? AND status <> 'cancelada'`, [n.id]
     );
@@ -393,6 +400,44 @@ export async function cancelarNota(id, { motivo } = {}, usuario) {
       motivo: n.status === 'emitida' ? `${mot} (o cancelamento na prefeitura deve ser feito no portal)` : mot,
     });
     return { ok: true };
+  });
+}
+
+/**
+ * Substituição de NFS-e emitida: cancela a nota no sistema e cria uma nova em rascunho com os mesmos
+ * dados (para corrigir e registrar a emissão da substituta). As cobranças ativas da nota antiga passam
+ * para a nova. O cancelamento/substituição na prefeitura continua sendo feito no portal.
+ */
+export async function substituirNota(id, { motivo } = {}, usuario, { podeGestor = false } = {}) {
+  await garantirEstruturaFinanceira();
+  const mot = texto(motivo, 2000);
+  if (!mot) throw erro(400, 'Informe o motivo da substituição.');
+  if (!podeGestor) throw erro(403, MSG_GESTOR);
+  return emTransacao(async (conn) => {
+    const n = await carregarNota(conn, id);
+    if (n.status !== 'emitida') throw erro(409, 'Só uma nota emitida pode ser substituída; rascunho pode ser alterado diretamente.');
+    const copiar = Object.keys(n).filter((c) => ![
+      'id', 'status', 'modo_emissao', 'chave_numero', 'numero', 'serie', 'codigo_verificacao', 'data_emissao', 'motivo_cancelamento',
+      'substitui_nota_id', 'substituida_por_id', 'criado_por_id', 'criado_por_nome', 'criado_em', 'atualizado_em',
+      'emitida_registrada_por_nome',
+    ].includes(c));
+    const [res] = await conn.query(
+      `INSERT INTO faturamento_notas (${copiar.join(', ')}, status, modo_emissao, substitui_nota_id, criado_por_id, criado_por_nome)
+       VALUES (${copiar.map(() => '?').join(', ')}, 'rascunho', 'manual_portal', ?, ?, ?)`,
+      [...copiar.map((c) => n[c]), n.id, usuario.id ?? null, usuario.nome ?? null]
+    );
+    await conn.query(
+      `UPDATE faturamento_notas SET status = 'cancelada', chave_numero = NULL, substituida_por_id = ?, motivo_cancelamento = ? WHERE id = ?`,
+      [res.insertId, `Substituída pela nota #${res.insertId}: ${mot}`, n.id]
+    );
+    const [mov] = await conn.query(`UPDATE faturamento_cobrancas SET nota_id = ? WHERE nota_id = ? AND status <> 'cancelada'`, [res.insertId, n.id]);
+    await auditarFin(conn, usuario, {
+      entidade: 'nota', entidadeId: n.id, processoId: n.processo_id, acao: 'substituicao', anterior: { status: n.status, numero: n.numero },
+      novo: { status: 'cancelada', substituta: res.insertId, cobrancas_transferidas: mov.affectedRows },
+      motivo: `${mot} (o cancelamento/substituição na prefeitura deve ser feito no portal)`,
+    });
+    await auditarFin(conn, usuario, { entidade: 'nota', entidadeId: res.insertId, processoId: n.processo_id, acao: 'criacao', novo: { substitui: n.id }, motivo: mot });
+    return { ok: true, id: res.insertId, cobrancas_transferidas: mov.affectedRows };
   });
 }
 
@@ -460,6 +505,15 @@ export async function listarCobrancas({ processoId, empresaId, status, vencidas,
   }
   sql += ' ORDER BY c.vencimento, c.id LIMIT 1000';
   const [rows] = await pool.query(sql, params);
+  // Juros e multa se a cobrança for paga hoje (percentuais de Taxas e Impostos; zero se não configurados)
+  const pct = await lerPercentuaisEncargos();
+  const hoje = new Date().toISOString().slice(0, 10);
+  for (const c of rows) {
+    const e = ['aberta', 'parcial'].includes(c.status)
+      ? calcularEncargos({ saldo: c.saldo, vencimento: c.vencimento, dataPagamento: hoje, ...pct })
+      : { dias: 0, multa: 0, juros: 0, total: 0 };
+    Object.assign(c, { dias_atraso: e.dias, multa_hoje: e.multa, juros_hoje: e.juros });
+  }
   return rows;
 }
 
@@ -540,7 +594,8 @@ export async function atualizarSituacaoCobranca(conn, cobrancaId, usuario, motiv
   const c = await carregarCobranca(conn, cobrancaId);
   if (c.status === 'cancelada') return c;
   const [[{ total }]] = await conn.query(
-    `SELECT COALESCE(SUM(valor), 0) AS total FROM financeiro_recebimentos WHERE cobranca_id = ? AND situacao = 'ativo'`, [c.id]
+    // Juros e multa não quitam o valor da cobrança: conta só o principal de cada recebimento
+    `SELECT COALESCE(SUM(valor - juros - multa), 0) AS total FROM financeiro_recebimentos WHERE cobranca_id = ? AND situacao = 'ativo'`, [c.id]
   );
   const status = situacaoCobranca(c.valor, total);
   if (status !== c.status || r2(total) !== r2(c.valor_recebido)) {

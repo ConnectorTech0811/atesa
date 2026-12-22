@@ -12,7 +12,7 @@ import {
 } from '../repositories/comissoesRepository.js';
 import {
   listarMunicipios, salvarMunicipio, excluirMunicipio, listarNotas, criarNota, atualizarNota, registrarEmissaoNota, emitirNotaAutomaticamente,
-  cancelarNota, anexarDocumentoNota, listarCobrancas, criarCobranca, atualizarCobranca, cancelarCobranca,
+  cancelarNota, substituirNota, anexarDocumentoNota, listarCobrancas, criarCobranca, atualizarCobranca, cancelarCobranca,
 } from '../repositories/notasCobrancasRepository.js';
 import {
   previaLancamentos, confirmarLancamentos, criarLancamentoManual, listarLancamentos, cancelarLancamento, estornarLancamento, adiarCompensacao,
@@ -107,7 +107,11 @@ router.post(p3('/faturamento/processos/:id/notas'), exigirFaturamento, responder
 router.put(p3('/faturamento/notas/:id'), exigirFaturamento, responder((req) => atualizarNota(req.params.id, req.body ?? {}, u(req)), 'Erro ao alterar nota fiscal.'));
 router.post(p3('/faturamento/notas/:id/registrar-emissao'), exigirFaturamento, responder((req) => registrarEmissaoNota(req.params.id, req.body ?? {}, u(req)), 'Erro ao registrar emissão.'));
 router.post(p3('/faturamento/notas/:id/emitir-automatico'), exigirFaturamento, responder((req) => emitirNotaAutomaticamente(req.params.id), 'Emissão automática indisponível.'));
-router.post(p3('/faturamento/notas/:id/cancelar'), exigirFaturamento, responder((req) => cancelarNota(req.params.id, req.body ?? {}, u(req)), 'Erro ao cancelar nota fiscal.'));
+const podeGestorNfse = (req) => podeAcessarItemFinanceiro(req, 'financeiro.gestor_nfse');
+const exigirFaturamentoOuGestorNfse = exigirAcesso([[podeAcessarItemMonitoramento, 'monitoramento.faturamento'], [podeAcessarItemFinanceiro, 'financeiro.gestor_nfse']], 'Seu usuário não tem permissão para cancelar notas fiscais.');
+const exigirGestorNfse = exigirAcesso([[podeAcessarItemFinanceiro, 'financeiro.gestor_nfse']], 'Somente o gestor financeiro pode cancelar ou substituir uma NFS-e emitida.');
+router.post(p3('/faturamento/notas/:id/cancelar'), exigirFaturamentoOuGestorNfse, responder((req) => cancelarNota(req.params.id, req.body ?? {}, u(req), { podeGestor: podeGestorNfse(req) }), 'Erro ao cancelar nota fiscal.'));
+router.post(p3('/faturamento/notas/:id/substituir'), exigirGestorNfse, responder((req) => substituirNota(req.params.id, req.body ?? {}, u(req), { podeGestor: podeGestorNfse(req) }), 'Erro ao substituir nota fiscal.', 201));
 router.post(p3('/faturamento/notas/:id/documentos'), exigirFaturamento, responder((req) => anexarDocumentoNota(req.params.id, req.body ?? {}, u(req)), 'Erro ao anexar documento.', 201));
 
 router.get(p3('/faturamento/processos/:id/cobrancas'), exigirFaturamento, responder((req) => listarCobrancas({ processoId: req.params.id }), 'Erro ao listar cobranças.'));

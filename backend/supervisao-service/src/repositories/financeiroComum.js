@@ -315,6 +315,21 @@ export function garantirEstruturaFinanceira() {
       } catch (err) {
         if (err?.code !== 'ER_DUP_FIELDNAME') throw err;
       }
+      // 2026-12-22 (respostas do Caio): juros e multa na baixa, com isenção justificada; substituição de NFS-e
+      for (const sql of [
+        `ALTER TABLE financeiro_recebimentos ADD COLUMN multa DECIMAL(14,2) NOT NULL DEFAULT 0`,
+        `ALTER TABLE financeiro_recebimentos ADD COLUMN encargos_calculados DECIMAL(14,2) NULL`,
+        `ALTER TABLE financeiro_recebimentos ADD COLUMN encargos_isentos TINYINT(1) NOT NULL DEFAULT 0`,
+        `ALTER TABLE financeiro_recebimentos ADD COLUMN motivo_isencao TEXT NULL`,
+        `ALTER TABLE faturamento_notas ADD COLUMN substitui_nota_id INT NULL`,
+        `ALTER TABLE faturamento_notas ADD COLUMN substituida_por_id INT NULL`,
+      ]) {
+        try {
+          await pool.query(sql);
+        } catch (err) {
+          if (err?.code !== 'ER_DUP_FIELDNAME') throw err;
+        }
+      }
     })().catch((err) => {
       inicializado = null;
       console.error('[financeiro] Erro ao criar tabelas:', err?.message);

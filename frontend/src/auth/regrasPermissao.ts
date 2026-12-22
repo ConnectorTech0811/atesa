@@ -35,7 +35,7 @@ export const ITENS_PADRAO: Record<string, string[]> = {
 };
 
 /** Itens que nenhum perfil recebe por padrão (só Administrador ou concessão explícita). */
-export const ITENS_RESTRITOS = ['financeiro.excecao_pagamento'];
+export const ITENS_RESTRITOS = ['financeiro.excecao_pagamento', 'financeiro.gestor_nfse'];
 
 export function moduloPadrao(perfil: string | undefined, modulo: string): boolean {
   return (MODULOS_PADRAO[perfil ?? ''] ?? []).includes(modulo);

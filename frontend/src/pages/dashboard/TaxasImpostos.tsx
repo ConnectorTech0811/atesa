@@ -46,7 +46,14 @@ const CAMPOS_ISS_ESTADO = [
   { chave: 'iss_emissao_sp_prestacao_ce', rotulo: 'ISS — Emissão SP / prestação CE' },
 ] as const;
 
-const TODOS_CAMPOS = [...CAMPOS_ALIQUOTA, ...CAMPOS_ISS_ESTADO];
+// Juros e multa na baixa de cobranças em atraso (resposta do Caio, 2026-12-22). Percentuais a definir pela
+// ATESA: em branco ou zero, nada é cobrado. Multa uma vez; juros simples por dia (juros ao mês ÷ 30).
+const CAMPOS_ENCARGOS = [
+  { chave: 'cobranca_multa', rotulo: 'Multa por atraso (cobranças)' },
+  { chave: 'cobranca_juros_mes', rotulo: 'Juros de mora ao mês (cobranças)' },
+] as const;
+
+const TODOS_CAMPOS = [...CAMPOS_ALIQUOTA, ...CAMPOS_ISS_ESTADO, ...CAMPOS_ENCARGOS];
 
 type ChaveAliquota = typeof TODOS_CAMPOS[number]['chave'];
 type AbaTaxas = 'taxas' | 'planilha' | 'prefeituras' | 'cargos';
@@ -161,7 +168,7 @@ const TaxasImpostos: React.FC = () => {
     const novos: Record<string, number> = {};
     for (const { chave, rotulo } of TODOS_CAMPOS) {
       const bruto = String(aliquotas[chave] ?? '').trim();
-      if (bruto === '' && CAMPOS_ISS_ESTADO.some((c) => c.chave === chave)) continue;
+      if (bruto === '' && [...CAMPOS_ISS_ESTADO, ...CAMPOS_ENCARGOS].some((c) => c.chave === chave)) continue;
       const v = Number(bruto.replace(',', '.'));
       if (!Number.isFinite(v) || v < 0 || v > 100) {
         showToast(`Informe um percentual válido para ${rotulo}.`, 'warning');
@@ -290,6 +297,30 @@ const TaxasImpostos: React.FC = () => {
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14, marginBottom: 18 }}>
             {CAMPOS_ISS_ESTADO.map(({ chave, rotulo }) => (
+              <label key={chave} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, fontWeight: 600, color: '#334155' }}>
+                {rotulo}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    max={100}
+                    value={aliquotas[chave] ?? ''}
+                    disabled={!podeEditar}
+                    onChange={(e) => setAliquotas((a) => ({ ...a, [chave]: e.target.value }))}
+                    style={{ flex: 1, padding: '8px 10px', borderRadius: 6, border: '1px solid #ccc', fontSize: 14, textAlign: 'right', background: podeEditar ? '#fff' : '#f1f5f9' }}
+                  />
+                  <span style={{ fontSize: 13, color: '#666', fontWeight: 600 }}>%</span>
+                </div>
+              </label>
+            ))}
+          </div>
+          <h4 style={{ fontSize: 13, fontWeight: 700, color: '#334155', margin: '4px 0 10px' }}>Juros e multa por atraso (cobranças)</h4>
+          <p style={{ fontSize: 12, color: '#666', margin: '0 0 10px' }}>
+            Aplicados automaticamente na baixa manual de cobrança paga depois do vencimento, com opção de isentar. Multa uma vez sobre o saldo; juros proporcionais aos dias de atraso. Em branco ou zero, nada é cobrado.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14, marginBottom: 18 }}>
+            {CAMPOS_ENCARGOS.map(({ chave, rotulo }) => (
               <label key={chave} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, fontWeight: 600, color: '#334155' }}>
                 {rotulo}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

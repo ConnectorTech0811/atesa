@@ -7,8 +7,11 @@ import {
   adicionarResponsavel, anexarDocumentoNota, atualizarCobranca, atualizarNota, baixarDocumentoFinanceiro, calcularComissoes,
   cancelarCobranca, cancelarNota, conferirComissao, contestarComissao, criarCobranca, criarNota, emitirNotaAutomaticamente,
   informarBaseManualComissao, listarCobrancasProcesso, listarComissoes, listarMunicipios, listarNotas, listarResponsaveis,
-  obterOpcoesComissao, reabrirComissao, registrarEmissaoNota, removerResponsavel, vincularResponsaveisDaEmpresa,
+  obterOpcoesComissao, reabrirComissao, registrarEmissaoNota, removerResponsavel, substituirNota, vincularResponsaveisDaEmpresa,
 } from '../../../api/financeiroApi';
+import { useAuth } from '../../../auth/AuthContext';
+import { usePermissoes } from '../../../auth/PermissoesContext';
+import { calcularAcessoFinanceiro } from '../../../auth/acessoFinanceiro';
 import ModalFormulario, { CampoFormulario, ValoresFormulario } from '../financeiro/ModalFormulario';
 
 const ROTULO_SITUACAO_COMISSAO: Record<string, string> = {
@@ -84,6 +87,10 @@ interface Props {
 
 export const ProcessoComissoesNotas: React.FC<Props> = ({ processo }) => {
   const { showToast } = useToast();
+  const { usuario } = useAuth();
+  const { permissoes } = usePermissoes();
+  // Cancelar/substituir NFS-e emitida: só o gestor financeiro (item restrito financeiro.gestor_nfse)
+  const podeGestorNfse = calcularAcessoFinanceiro(usuario?.perfil, permissoes, 'financeiro.gestor_nfse');
   const [resp, setResp] = useState<ResponsaveisProcesso | null>(null);
   const [comissoes, setComissoes] = useState<Comissao[]>([]);
   const [notas, setNotas] = useState<NotaFiscal[]>([]);
@@ -279,8 +286,14 @@ export const ProcessoComissoesNotas: React.FC<Props> = ({ processo }) => {
                             valoresIniciais: { tipo: 'pdf' },
                             onConfirmar: (v) => anexarDocumentoNota(n.id, v.tipo, v.arquivo), sucesso: 'Documento anexado.',
                           })}>Anexar</button>{' '}
-                          <button type="button" className="btn-action-obs" disabled={ocupado} onClick={() => pedirMotivo('Cancelar nota', 'Motivo do cancelamento', (m) => cancelarNota(n.id, m), 'Nota cancelada.',
-                            n.status === 'emitida' ? 'Isto registra o cancelamento no sistema. O cancelamento da NFS-e na prefeitura deve ser feito no portal.' : undefined)}>Cancelar</button>
+                          {(n.status === 'rascunho' || podeGestorNfse) && (
+                            <button type="button" className="btn-action-obs" disabled={ocupado} onClick={() => pedirMotivo(n.status === 'rascunho' ? 'Descartar rascunho' : 'Cancelar nota', 'Motivo do cancelamento', (m) => cancelarNota(n.id, m), 'Nota cancelada.',
+                              n.status === 'emitida' ? 'Isto registra o cancelamento no sistema. O cancelamento da NFS-e na prefeitura deve ser feito no portal.' : undefined)}>Cancelar</button>
+                          )}{' '}
+                          {n.status === 'emitida' && podeGestorNfse && (
+                            <button type="button" className="btn-action-edit" disabled={ocupado} onClick={() => pedirMotivo('Substituir nota', 'Motivo da substituição', (m) => substituirNota(n.id, m), 'Nota substituída: corrija o rascunho criado e registre a emissão da nova nota.',
+                              'A nota atual é cancelada no sistema e uma nova é criada em rascunho com os mesmos dados; as cobranças passam para a nova nota. A substituição na prefeitura deve ser feita no portal.')}>Substituir</button>
+                          )}
                         </>
                       )}
                     </td>

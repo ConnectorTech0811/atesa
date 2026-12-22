@@ -38,7 +38,7 @@ export const ITENS_PADRAO = {
 };
 
 /** Itens que nenhum perfil recebe por padrão (só Administrador ou concessão explícita). */
-export const ITENS_RESTRITOS = ['financeiro.excecao_pagamento'];
+export const ITENS_RESTRITOS = ['financeiro.excecao_pagamento', 'financeiro.gestor_nfse'];
 
 /** true se o usuário da requisição pode usar o módulo/item. */
 export function temPermissao(req, funcionalidade) {

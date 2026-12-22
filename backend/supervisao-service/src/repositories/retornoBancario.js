@@ -179,9 +179,11 @@ export function classificarPagamentos(registros, cobrancas, jaRecebidos = []) {
     if (cob.status === 'cancelada') return { ...out, classificacao: 'cobranca_cancelada', mensagem: `Cobrança ${cob.codigo} está cancelada.` };
     const saldo = r2(Number(cob.valor) - Number(cob.valor_recebido) - (consumido.get(cob.id) || 0));
     if (saldo <= 0) return { ...out, classificacao: 'ja_quitada', mensagem: `Cobrança ${cob.codigo} já está quitada.` };
-    consumido.set(cob.id, r2((consumido.get(cob.id) || 0) + reg.valor_pago));
-    if (r2(reg.valor_pago) === saldo) return { ...out, classificacao: 'integral' };
-    if (reg.valor_pago < saldo) return { ...out, classificacao: 'parcial', mensagem: `Pagamento parcial: saldo de R$ ${r2(saldo - reg.valor_pago).toFixed(2)}.` };
-    return { ...out, classificacao: 'a_maior', mensagem: `Valor R$ ${r2(reg.valor_pago - saldo).toFixed(2)} acima do saldo da cobrança.` };
+    // Juros/multa informados pelo banco não quitam o valor da cobrança: compara só o principal
+    const principal = r2(Number(reg.valor_pago) - (Number(reg.juros) || 0));
+    consumido.set(cob.id, r2((consumido.get(cob.id) || 0) + principal));
+    if (principal === saldo) return { ...out, classificacao: 'integral' };
+    if (principal < saldo) return { ...out, classificacao: 'parcial', mensagem: `Pagamento parcial: saldo de R$ ${r2(saldo - principal).toFixed(2)}.` };
+    return { ...out, classificacao: 'a_maior', mensagem: `Valor R$ ${r2(principal - saldo).toFixed(2)} acima do saldo da cobrança.` };
   });
 }
