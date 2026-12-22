@@ -26,7 +26,8 @@ const URLS = {
 
 const NS_SERVICO_ENVIO = 'http://www.esocial.gov.br/servicos/empregador/lote/eventos/envio/v1_1_0';
 const NS_LOTE_ENVIO = 'http://www.esocial.gov.br/schema/lote/eventos/envio/v1_1_1';
-const NS_SERVICO_CONSULTA = 'http://www.esocial.gov.br/servicos/empregador/lote/eventos/envio/consulta/retornoProcessamento/v1_0_0';
+// Contrato do serviço de consulta (WSDL da Produção Restrita em 22/12/2026): v1_1_0; o XML interno segue v1_0_0
+const NS_SERVICO_CONSULTA = 'http://www.esocial.gov.br/servicos/empregador/lote/eventos/envio/consulta/retornoProcessamento/v1_1_0';
 const NS_LOTE_CONSULTA = 'http://www.esocial.gov.br/schema/lote/eventos/envio/consulta/retornoProcessamento/v1_0_0';
 
 const parser = new XMLParser({

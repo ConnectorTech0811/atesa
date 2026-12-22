@@ -104,7 +104,9 @@ export function gerarIdEvento(tpInsc, nrInscEmpregador, data = new Date()) {
   const p = (n, t = 2) => String(n).padStart(t, '0');
   const ts = `${data.getFullYear()}${p(data.getMonth() + 1)}${p(data.getDate())}${p(data.getHours())}${p(data.getMinutes())}${p(data.getSeconds())}`;
   sequencialId = (sequencialId + 1) % 100000;
-  const nr = somenteDigitos(nrInscEmpregador).padEnd(14, '0');
+  // Leiaute eSocial (regra do Id): pessoa jurídica informa a raiz do CNPJ (8 dígitos) completada com zeros à direita
+  const doc = somenteDigitos(nrInscEmpregador);
+  const nr = (String(tpInsc) === '1' ? doc.slice(0, 8) : doc).padEnd(14, '0');
   return `ID${tpInsc}${nr}${ts}${p(sequencialId, 5)}`;
 }
 
@@ -258,7 +260,11 @@ export function montarS2300({ cfg, cooperado: c, indRetif = 1, nrRecibo, id }) {
     + (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? tag('emailPrinc', email) : '');
 
   // Grupo cargoFuncao é obrigatório para as categorias de cooperado
-  const cargo = `<infoComplementares><cargoFuncao>${tag('nmCargo', texto(c.cargo || 'Cooperado', 100))}${tag('CBOCargo', cbo)}</cargoFuncao></infoComplementares>`;
+  // localTrabGeral (S-1.3): estabelecimento onde o trabalhador exerce a atividade — o da cooperativa (S-1005).
+  // Exigido para cooperado (ocorrência 8 da Produção Restrita, 22/12/2026).
+  const estab = somenteDigitos(cfg.cnpj_estab || cfg.nr_insc_empregador);
+  const cargo = `<infoComplementares><cargoFuncao>${tag('nmCargo', texto(c.cargo || 'Cooperado', 100))}${tag('CBOCargo', cbo)}</cargoFuncao>`
+    + `<localTrabGeral>${tag('tpInsc', 1)}${tag('nrInsc', estab)}</localTrabGeral></infoComplementares>`;
 
   const corpo = ideEvento({ indRetif, nrRecibo, tpAmb: cfg.ambiente })
     + ideEmpregador(cfg)
@@ -487,17 +493,16 @@ export function montarS1005({ cfg, id }) {
   if (cnpj.length !== 14) erros.push('CNPJ do estabelecimento deve ter 14 dígitos.');
   const cnae = somenteDigitos(cfg.cnae_prep);
   if (cnae.length !== 7) erros.push('CNAE preponderante (7 dígitos) não informado.');
-  const rat = somenteDigitos(cfg.aliq_rat);
-  if (!['1', '2', '3'].includes(rat)) erros.push('Alíquota RAT (1, 2 ou 3) não informada.');
-  const fap = Number(String(cfg.fap ?? '').replace(',', '.'));
-  if (!(fap >= 0.5 && fap <= 2)) erros.push('FAP (entre 0,5000 e 2,0000) não informado.');
+  // RAT e FAP: o eSocial usa a alíquota da legislação para o CNAE e o FAP da tabela da Previdência. Informar só
+  // com processo administrativo/judicial (procAdmJudRat/procAdmJudFap) — retornos 1504 e 1737 da Produção Restrita
+  // (22/12/2026). Sem processo cadastrado, o grupo vai vazio; aliq_rat/fap ficam só como referência.
   if (erros.length) return { xml: null, erros };
   const corpo = corpoTabela(cfg)
     + '<infoEstab><inclusao>'
     + `<ideEstab>${tag('tpInsc', 1)}${tag('nrInsc', cnpj)}${tag('iniValid', iniValid)}</ideEstab>`
     + '<dadosEstab>'
     + tag('cnaePrep', cnae)
-    + `<aliqGilrat>${tag('aliqRat', rat)}${tag('fap', fap.toFixed(4))}</aliqGilrat>`
+    + '<aliqGilrat></aliqGilrat>'
     + '</dadosEstab>'
     + '</inclusao></infoEstab>';
   return { xml: envelope('S-1005', cfg, id, corpo), erros: [] };
