@@ -15,12 +15,14 @@ import ModalFormulario from './ModalFormulario';
 import LancamentosCooperados from './LancamentosCooperados';
 import FilaPagamentos from './FilaPagamentos';
 import ContasPagar from './ContasPagar';
+import ExtratosBancarios from './ExtratosBancarios';
 
-type Aba = 'cobrancas' | 'retornos' | 'recebimentos' | 'lancamentos' | 'pagamentos' | 'contas' | 'auditoria';
+type Aba = 'cobrancas' | 'retornos' | 'recebimentos' | 'extratos' | 'lancamentos' | 'pagamentos' | 'contas' | 'auditoria';
 const ABAS: [Aba, string, string][] = [
   ['cobrancas', 'Cobranças', 'financeiro.recebimentos'],
   ['retornos', 'Retorno bancário', 'financeiro.recebimentos'],
   ['recebimentos', 'Recebimentos', 'financeiro.recebimentos'],
+  ['extratos', 'Extratos (OFX)', 'financeiro.recebimentos'],
   ['lancamentos', 'Lançamentos de cooperados', 'financeiro.lancamentos'],
   ['pagamentos', 'Pagamentos de cooperados', 'financeiro.pagamentos'],
   ['contas', 'Contas a pagar', 'financeiro.contas_pagar'],
@@ -257,8 +259,8 @@ export const Financeiro: React.FC = () => {
             <div>
               <h3 className="table-card-title">Retorno bancário</h3>
               <p style={{ margin: '4px 0 0 0', fontSize: 13, color: '#64748b' }}>
-                Arquivos CNAB 240/400 têm a estrutura validada (header, trailer, banco, arquivo de retorno). A leitura dos pagamentos de cada banco é
-                habilitada quando a ATESA enviar o leiaute oficial do banco. Enquanto isso, use a planilha padrão (CSV).
+                Aceita o retorno de cobrança CNAB 240 do Itaú e do Bradesco (boletos liquidados, com juros/multa informados pelo banco) e a
+                planilha padrão (CSV) para os demais casos. Outros bancos e o CNAB 400 têm só a estrutura validada até termos o leiaute.
                 O mesmo arquivo não pode ser processado duas vezes.
               </p>
             </div>
@@ -367,6 +369,7 @@ export const Financeiro: React.FC = () => {
         </div>
       )}
 
+      {aba === 'extratos' && <ExtratosBancarios />}
       {aba === 'lancamentos' && <LancamentosCooperados />}
       {aba === 'pagamentos' && <FilaPagamentos podeExcecao={calcularAcessoFinanceiro(usuario?.perfil, permissoes, 'financeiro.excecao_pagamento')} abasVisiveis={abasVisiveis.map(([id]) => id)} onIrPara={(a) => setAba(a as Aba)} />}
       {aba === 'contas' && <ContasPagar podeAprovar={calcularAcessoFinanceiro(usuario?.perfil, permissoes, 'financeiro.contas_aprovar')} />}

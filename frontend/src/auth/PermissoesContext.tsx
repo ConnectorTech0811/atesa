@@ -127,7 +127,7 @@ export const FUNCIONALIDADES = [
     id: 'financeiro',
     label: 'Financeiro (recebimentos)',
     itens: [
-      { id: 'financeiro.recebimentos', label: 'Consultar cobranças, importar e processar retorno bancário' },
+      { id: 'financeiro.recebimentos', label: 'Consultar cobranças, importar retorno bancário e extratos OFX, conciliar' },
       { id: 'financeiro.baixa_manual', label: 'Autorizar baixa manual, vínculo e estorno de recebimentos' },
       { id: 'financeiro.lancamentos', label: 'Lançamentos de cooperados: remuneração, descontos, adiantamentos e bloqueios' },
       { id: 'financeiro.pagamentos', label: 'Fila de pagamentos de cooperados, lotes e confirmações' },

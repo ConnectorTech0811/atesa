@@ -376,6 +376,7 @@ const MIMES_PERMITIDOS = {
   ret: 'text/plain',
   rem: 'text/plain',
   csv: 'text/csv',
+  ofx: 'application/x-ofx',
 };
 
 /** Valida e decodifica um arquivo enviado em base64. */

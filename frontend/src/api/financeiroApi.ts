@@ -356,6 +356,28 @@ export const descartarRetorno = (id: number, motivo: string) => apiPost<{ ok: bo
 export const registrarBaixaManual = (cobrancaId: number, d: Record<string, unknown>) => postComDetalhes<{ ok: boolean; status_cobranca: StatusCobranca; encargos?: { dias_atraso: number; multa: number; juros: number; isentos: boolean } }>(`${FIN}/cobrancas/${cobrancaId}/baixa-manual`, d);
 export const vincularRecebimento = (id: number, d: { cobrancaId: number; motivo: string; confirmarValorMaior?: boolean }) => postComDetalhes<{ ok: boolean }>(`${FIN}/recebimentos/${id}/vincular`, d);
 export const estornarRecebimento = (id: number, motivo: string) => apiPost<{ ok: boolean }>(`${FIN}/recebimentos/${id}/estornar`, { motivo });
+// ── Extratos OFX e conciliação bancária ─────────────────────────────────────
+export interface ExtratoBancario {
+  id: number; banco_codigo: string | null; agencia: string | null; conta: string | null; nome_arquivo: string; documento_id: number | null;
+  data_inicio: string | null; data_fim: string | null; saldo_final: string | null; saldo_data: string | null;
+  total_lancamentos: number; novos_lancamentos: number; importado_por_nome: string | null; importado_em: string;
+}
+export type TipoConciliacao = 'recebimento' | 'lote' | 'conta_pagar' | 'manual';
+export interface CandidatoConciliacao { tipo: Exclude<TipoConciliacao, 'manual'>; id: number; valor: number; data: string | null; descricao: string; sentido: 'entrada' | 'saida' }
+export interface LancamentoExtrato {
+  id: number; extrato_id: number; banco_codigo: string | null; agencia: string | null; conta: string | null; data: string; tipo: 'credito' | 'debito';
+  valor: string; documento: string | null; descricao: string | null; conciliado: number; conciliacao_tipo: TipoConciliacao | null;
+  conciliacao_ref_id: number | null; conciliacao_obs: string | null; conciliado_por_nome: string | null; sugestao?: CandidatoConciliacao | null;
+}
+export const listarExtratos = () => apiGet<ExtratoBancario[]>(`${FIN}/extratos`);
+export const importarExtrato = (arquivo: { nomeArquivo: string; conteudoBase64: string }) =>
+  postComDetalhes<{ ok: boolean; id: number; lancamentos: number; novos: number; repetidos: number }>(`${FIN}/extratos`, arquivo);
+export const listarLancamentosExtrato = (f: { extratoId?: number; pendentes?: boolean } = {}) => apiGet<LancamentoExtrato[]>(`${FIN}/extratos/lancamentos${q(f)}`);
+export const candidatosConciliacao = (id: number) => apiGet<CandidatoConciliacao[]>(`${FIN}/extratos/lancamentos/${id}/candidatos`);
+export const conciliarLancamento = (id: number, d: { tipo: TipoConciliacao; refId?: number; observacao?: string }) => apiPost<{ ok: boolean }>(`${FIN}/extratos/lancamentos/${id}/conciliar`, d);
+export const desfazerConciliacao = (id: number, motivo: string) => apiPost<{ ok: boolean }>(`${FIN}/extratos/lancamentos/${id}/desfazer`, { motivo });
+export const confirmarSugestoesExtrato = (id: number) => apiPost<{ ok: boolean; conciliados: number }>(`${FIN}/extratos/${id}/confirmar-sugestoes`, {});
+
 export const listarAuditoriaFinanceiro = (f: { entidade?: string; entidadeId?: number; processoId?: number } = {}) => apiGet<AuditoriaFinanceira[]>(`${FIN}/auditoria${q(f)}`);
 
 // ── Lançamentos de cooperados ───────────────────────────────────────────────

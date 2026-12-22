@@ -1,16 +1,60 @@
 // ── Leitura e validação de arquivos de retorno bancário (funções puras) ──────
 // • CNAB 240 / CNAB 400: valida a estrutura geral FEBRABAN (tamanho das linhas, header/trailer,
 //   arquivo de retorno, banco, contagem/sequência de registros). A leitura dos registros de
-//   detalhe depende do leiaute de cada banco: o parser só é habilitado em LEIAUTES_BANCO quando
-//   a ATESA fornecer o leiaute do banco priorizado. Sem ele, o arquivo é recusado (não adivinhamos posições).
-// • CSV padrão do sistema: planilha simples (modelo para download) enquanto os leiautes não chegam.
+//   detalhe depende do leiaute de cada banco (LEIAUTES_BANCO); banco sem leiaute é recusado
+//   (não adivinhamos posições).
+// • Cobrança CNAB 240 (segmentos T e U), conforme resposta do Caio (2026-12-22: Itaú e Bradesco, CNAB 240):
+//   Itaú — manual "Cobrança Bancária – Layout de Arquivos FEBRABAN 240" (jan/2017);
+//   Bradesco — "Manual Operacional Troca de Arquivos 240 posições" (4008-524-0339).
+//   Homologação pendente: aguardando um arquivo de retorno real de cada banco.
+// • CSV padrão do sistema: planilha simples (modelo para download) para os demais casos.
 import { dataISO, numero, r2 } from './financeiroComum.js';
 
+const dataDDMMAAAA = (s) => (/^\d{8}$/.test(s) && s !== '00000000' ? dataISO(`${s.slice(0, 2)}/${s.slice(2, 4)}/${s.slice(4, 8)}`) : null);
+const valor15 = (s) => r2(Number(String(s).replace(/\D/g, '') || 0) / 100);
+
 /**
- * Parsers de detalhe por banco e leiaute: { '341': { cnab240: (linhas) => registros } }.
- * Vazio de propósito: aguardando os leiautes fornecidos pela ATESA.
+ * Cobrança CNAB 240: junta cada segmento T ao U seguinte e devolve só as liquidações.
+ * `cfg`: códigos de movimento de liquidação, posição do nosso número e do nome do pagador (1-based, inclusivo).
  */
-export const LEIAUTES_BANCO = {};
+export function lerCobrancaCnab240(linhas, cfg) {
+  const registros = [];
+  for (let i = 0; i < linhas.length; i++) {
+    const t = linhas[i];
+    if (t[7] !== '3' || t[13] !== 'T') continue;
+    const u = linhas[i + 1];
+    if (!u || u[7] !== '3' || u[13] !== 'U') continue;
+    const mov = t.slice(15, 17);
+    if (!cfg.liquidacao.includes(mov)) continue;
+    const pega = ([de, ate], l = t) => l.slice(de - 1, ate);
+    const nossoNumero = pega(cfg.nossoNumero).trim().replace(/^0+(?=\d)/, '');
+    const usoEmpresa = pega([106, 130]).trim();
+    const doc = pega([134, 148]).replace(/\D/g, '').replace(/^0+/, '');
+    registros.push({
+      linha_numero: i + 1,
+      // O código da cobrança (COB-...) vem no "uso da empresa" quando foi informado na remessa; senão, o nosso número
+      identificador: (/^COB-/i.test(usoEmpresa) ? usoEmpresa : nossoNumero).slice(0, 50),
+      banco_codigo: t.slice(0, 3),
+      data_pagamento: dataDDMMAAAA(u.slice(137, 145)),
+      data_credito: dataDDMMAAAA(u.slice(145, 153)),
+      valor_pago: valor15(u.slice(77, 92)),
+      juros: valor15(u.slice(17, 32)),
+      desconto: r2(valor15(u.slice(32, 47)) + valor15(u.slice(47, 62))),
+      pagador_nome: pega(cfg.nomePagador).trim().slice(0, 200) || null,
+      pagador_documento: doc ? doc.slice(-14).padStart(doc.length > 11 ? 14 : 11, '0') : null,
+      codigo_movimento: mov,
+    });
+  }
+  return registros;
+}
+
+/** Parsers de detalhe por banco e leiaute: { '341': { cnab240: (linhas) => registros } }. */
+export const LEIAUTES_BANCO = {
+  // Itaú: 06 liquidação normal, 08 liquidação em cartório; nosso número 41-48 (DAC em 49)
+  341: { cnab240: (l) => lerCobrancaCnab240(l, { liquidacao: ['06', '08'], nossoNumero: [41, 48], nomePagador: [149, 178] }) },
+  // Bradesco: 06 liquidação, 17 liquidação após baixa/título não registrado; nosso número 46-56 (DV em 57)
+  237: { cnab240: (l) => lerCobrancaCnab240(l, { liquidacao: ['06', '17'], nossoNumero: [46, 56], nomePagador: [149, 188] }) },
+};
 
 export const COLUNAS_CSV = {
   obrigatorias: ['identificador', 'data_pagamento', 'valor_pago'],
@@ -136,6 +180,9 @@ export function analisarArquivoRetorno(buffer, { bancoPadrao = null } = {}) {
     return falha([`Leiaute ${layout.toUpperCase()} do banco ${banco} ainda não cadastrado no sistema. Envie o leiaute oficial do banco para habilitar a importação; enquanto isso, use a planilha padrão (CSV).`], layout, banco);
   }
   const registros = parser(linhas);
+  const invalidos = registros.filter((r) => !r.data_pagamento || !(r.valor_pago > 0));
+  if (invalidos.length) return falha(invalidos.slice(0, 20).map((r) => `Linha ${r.linha_numero}: data de pagamento ou valor pago inválido.`), layout, banco);
+  if (!registros.length) return falha(['O arquivo não tem nenhuma liquidação (pagamento) de boleto; nada a baixar.'], layout, banco);
   return { ok: true, layout, banco_codigo: banco, registros, erros: [] };
 }
 

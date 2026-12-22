@@ -22,6 +22,9 @@ import {
 } from '../repositories/pagamentosCooperadosRepository.js';
 import { RELATORIOS, gerarRelatorio } from '../repositories/relatoriosFinanceirosRepository.js';
 import {
+  importarExtrato, listarExtratos, listarLancamentosExtrato, candidatosDoLancamento, conciliarLancamento, desfazerConciliacao, confirmarSugestoes,
+} from '../repositories/extratosRepository.js';
+import {
   criarLote, listarLotes, obterLote, marcarLoteEnviado, cancelarLote, registrarOcorrenciaItem,
   obterContaPagadora, salvarContaPagadora, importarRetornoPagamentos,
 } from '../repositories/remessasRepository.js';
@@ -141,6 +144,14 @@ router.get(p3('/financeiro/documentos/:id'), exigirAlgumDocumento, async (req, r
 
 // ── Financeiro: cobranças, retorno bancário e recebimentos ──────────────────
 router.get(p3('/financeiro/cobrancas'), exigirRecebimentos, responder((req) => listarCobrancas(req.query), 'Erro ao listar cobranças.'));
+// ── Extratos OFX e conciliação bancária (resposta do Caio, 2026-12-22: OFX para todos os bancos) ──
+router.get(p3('/financeiro/extratos'), exigirRecebimentos, responder(() => listarExtratos(), 'Erro ao listar extratos.'));
+router.post(p3('/financeiro/extratos'), exigirRecebimentos, responder((req) => importarExtrato(req.body ?? {}, u(req)), 'Erro ao importar extrato.', 201));
+router.get(p3('/financeiro/extratos/lancamentos'), exigirRecebimentos, responder((req) => listarLancamentosExtrato(req.query), 'Erro ao listar lançamentos do extrato.'));
+router.get(p3('/financeiro/extratos/lancamentos/:id/candidatos'), exigirRecebimentos, responder((req) => candidatosDoLancamento(req.params.id), 'Erro ao buscar candidatos.'));
+router.post(p3('/financeiro/extratos/lancamentos/:id/conciliar'), exigirRecebimentos, responder((req) => conciliarLancamento(req.params.id, req.body ?? {}, u(req)), 'Erro ao conciliar.'));
+router.post(p3('/financeiro/extratos/lancamentos/:id/desfazer'), exigirRecebimentos, responder((req) => desfazerConciliacao(req.params.id, req.body ?? {}, u(req)), 'Erro ao desfazer conciliação.'));
+router.post(p3('/financeiro/extratos/:id/confirmar-sugestoes'), exigirRecebimentos, responder((req) => confirmarSugestoes(req.params.id, u(req)), 'Erro ao confirmar sugestões.'));
 router.get(p3('/financeiro/recebimentos'), exigirRecebimentos, responder((req) => listarRecebimentos(req.query), 'Erro ao listar recebimentos.'));
 router.get(p3('/financeiro/retornos/modelo-csv'), exigirRecebimentos, (_req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
