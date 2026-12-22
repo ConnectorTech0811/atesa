@@ -208,6 +208,7 @@ const VAGA_VAZIA: NovaVaga = {
   valorInsalubridade: null,
   valorAdicionalNoturno: null,
   valorDar: null,
+  valorAjudaCusto: null,
 };
 
 function vagaParaForm(v: VagaParametro): NovaVaga {
@@ -239,6 +240,7 @@ function vagaParaForm(v: VagaParametro): NovaVaga {
     valorInsalubridade: valorInformado(v.valor_insalubridade),
     valorAdicionalNoturno: valorInformado(v.valor_adicional_noturno),
     valorDar: valorInformado(v.valor_dar),
+    valorAjudaCusto: valorInformado(v.valor_ajuda_custo),
   };
 }
 
@@ -1051,6 +1053,12 @@ const Parametro: React.FC = () => {
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
       <td style="border:1px solid #ccc;padding:3px 6px">&nbsp;</td>
     </tr>
+    ${valorInformado(v.valor_ajuda_custo) ? `<tr>
+      <td style="border:1px solid #ccc;padding:3px 6px">Ajuda de Custo</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(valorInformado(v.valor_ajuda_custo))}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${escalaLabel[v.tipo_escala] ?? v.tipo_escala}</td>
+      <td style="border:1px solid #ccc;padding:3px 6px">&nbsp;</td>
+    </tr>` : ''}
     ${valorInformado(v.valor_insalubridade) !== null ? `<tr>
       <td style="border:1px solid #ccc;padding:3px 6px">Insalubridade</td>
       <td style="border:1px solid #ccc;padding:3px 6px;text-align:center">${fmt(valorInformado(v.valor_insalubridade)) || '&nbsp;'}</td>
@@ -2047,6 +2055,11 @@ ${rodape(pi + 2)}
                 title={formVaga.adicionalNoturno ? 'Vazio: calculado pelo sistema' : 'Marque "Adicional noturno" para informar o valor'}
                 placeholder={formVaga.adicionalNoturno ? `Calculado: ${calcularAdicionalNoturno({ salario_base: formVaga.salarioBase ?? 0, tipo_escala: formVaga.tipoEscala, adicional_noturno: true, insalubridade: formVaga.insalubridade, periculosidade: formVaga.periculosidade, valor_insalubridade: formVaga.valorInsalubridade }).toFixed(2).replace('.', ',')}` : 'Não se aplica'}
                 onChange={(e) => setFormVaga((p) => ({ ...p, valorAdicionalNoturno: e.target.value === '' ? null : Number(e.target.value) }))} />
+            </div>
+            <div className="form-field">
+              <label>Ajuda de custo (R$)</label>
+              <input className="form-input" type="number" min={0} step="0.01" value={formVaga.valorAjudaCusto ?? ''} placeholder="Não informado"
+                onChange={(e) => setFormVaga((p) => ({ ...p, valorAjudaCusto: e.target.value === '' ? null : Number(e.target.value) }))} />
             </div>
             <div className="form-field">
               <label>Provisão D.A.R. (R$)</label>

@@ -142,6 +142,7 @@ async function inicializarColunas() {
     'valor_insalubridade DECIMAL(10,2) NULL',
     'valor_adicional_noturno DECIMAL(10,2) NULL',
     'valor_dar DECIMAL(10,2) NULL',
+    'valor_ajuda_custo DECIMAL(10,2) NULL',
   ];
   for (const col of colsVagas) {
     try { await pool.query(`ALTER TABLE parametro_vagas ADD COLUMN ${col}`); } catch {}
@@ -416,8 +417,8 @@ export async function criarVaga(unidadeId, empresaId, dados, usuarioId, usuarioN
           valor_vr_dia, valor_vt_dia, dsr_percentual, periodicidade,
           tempo_pausa, tempo_refeicao, desconta_pausa, desconta_refeicao, recebe_por, data_inicio,
           perfil_ocupacao, recursos_associativos, tipo_atividade, horario, intervalo,
-          valor_insalubridade, valor_adicional_noturno, valor_dar)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          valor_insalubridade, valor_adicional_noturno, valor_dar, valor_ajuda_custo)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         unidadeId,
         dados.cargo,
@@ -447,6 +448,7 @@ export async function criarVaga(unidadeId, empresaId, dados, usuarioId, usuarioN
         valorOpcional(dados.valorInsalubridade),
         valorOpcional(dados.valorAdicionalNoturno),
         valorOpcional(dados.valorDar),
+        valorOpcional(dados.valorAjudaCusto),
       ]
     );
 
@@ -498,7 +500,7 @@ export async function atualizarVaga(vagaId, unidadeId, empresaId, dados, usuario
            tempo_pausa = ?, tempo_refeicao = ?, desconta_pausa = ?, desconta_refeicao = ?, recebe_por = ?,
            data_inicio = COALESCE(?, data_inicio),
            perfil_ocupacao = ?, recursos_associativos = ?, tipo_atividade = ?, horario = ?, intervalo = ?,
-           valor_insalubridade = ?, valor_adicional_noturno = ?, valor_dar = ?
+           valor_insalubridade = ?, valor_adicional_noturno = ?, valor_dar = ?, valor_ajuda_custo = ?
        WHERE id = ?`,
       [
         dados.cargo,
@@ -528,6 +530,7 @@ export async function atualizarVaga(vagaId, unidadeId, empresaId, dados, usuario
         dados.valorInsalubridade !== undefined ? valorOpcional(dados.valorInsalubridade) : (anterior?.valor_insalubridade ?? null),
         dados.valorAdicionalNoturno !== undefined ? valorOpcional(dados.valorAdicionalNoturno) : (anterior?.valor_adicional_noturno ?? null),
         dados.valorDar !== undefined ? valorOpcional(dados.valorDar) : (anterior?.valor_dar ?? null),
+        dados.valorAjudaCusto !== undefined ? valorOpcional(dados.valorAjudaCusto) : (anterior?.valor_ajuda_custo ?? null),
         vagaId,
       ]
     );

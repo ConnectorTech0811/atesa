@@ -74,6 +74,7 @@ export interface VagaParametro {
   valor_insalubridade?: number | string | null;
   valor_adicional_noturno?: number | string | null;
   valor_dar?: number | string | null;
+  valor_ajuda_custo?: number | string | null;
   ativa: boolean;
   criado_em: string;
   atualizado_em: string;
@@ -252,6 +253,7 @@ export interface NovaVaga {
   valorInsalubridade?: number | null;
   valorAdicionalNoturno?: number | null;
   valorDar?: number | null;
+  valorAjudaCusto?: number | null;
 }
 
 export interface Incremento {
