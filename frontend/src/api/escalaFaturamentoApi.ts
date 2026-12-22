@@ -717,6 +717,10 @@ export interface VagaValoresReferencia {
   insalubridade: string | null;
   /** R$ informado na vaga (vazio = calcula pelo grau). */
   valor_insalubridade?: number | string | null;
+  /** R$ por plantão/dia/mês informados na vaga (vazio = regra padrão). */
+  valor_adicional_noturno?: number | string | null;
+  valor_dar?: number | string | null;
+  valor_ajuda_custo?: number | string | null;
   periculosidade: boolean;
   adicional_noturno: boolean;
   valor_vr_dia: number;

@@ -4,20 +4,26 @@
 // Regras (padrão do sistema; os percentuais vêm do Parâmetro e de Taxas e Impostos):
 //  • Plantão/12x36: remuneração por plantão; Procedimento: por dia trabalhado;
 //    Mensal: salário proporcional aos dias da alocação no mês, menos as horas de falta (÷ 220 h).
-//  • Insalubridade sobre o salário mínimo (Pré 10%, Média 20%, Máxima 40%): mensal = integral;
-//    plantão = ÷ 15 plantões; procedimento = ÷ 30 dias. Periculosidade (30% da remuneração) só sem insalubridade.
+//  • Insalubridade: o valor (R$) informado na vaga do Parâmetro × quantidade; sem valor informado, sobre o
+//    salário mínimo (Pré 10%, Média 20%, Máxima 40%): mensal = integral; plantão = ÷ 15 plantões;
+//    procedimento = ÷ 30 dias. Periculosidade (30% da remuneração) só sem insalubridade.
 //  • Valor da hora = (remuneração + insalubridade/periculosidade) ÷ horas da jornada
 //    (horário da vaga; sem horário: 12 h no plantão, 8 h no procedimento, 220 h no mensal).
-//  • Adicional noturno = valor da hora × 20% × horas noturnas apuradas (só vaga com Ad. Noturno = Sim).
+//  • Adicional noturno (só vaga com Ad. Noturno = Sim): com valor (R$) informado na vaga, valor × plantões
+//    noturnos (procedimento: × dias; mensal: proporcional ao mês); sem valor informado,
+//    valor da hora × 20% × horas noturnas apuradas.
 //  • Hora excedente = valor da hora × 1,5 × horas excedentes apuradas.
 //  • VR/VT = valor/dia do Parâmetro × plantões (ou dias trabalhados).
+//  • Ajuda de custo = valor (R$) da vaga × quantidade. Como VR/VT, fica fora dos serviços (sem DAR e sem IR).
 //  • Serviços prestados = remuneração + insalubridade + periculosidade + ad. noturno + hora excedente.
-//  • Provisão DAR = serviços × DAR% (padrão 8,33% = 1/12).
+//  • Provisão DAR: com valor (R$) informado na vaga, valor × quantidade + DAR% da hora excedente;
+//    sem valor informado, serviços × DAR% (padrão 8,33% = 1/12).
+//  • Total do cooperado = serviços + VR/VT + ajuda de custo.
 //  • Taxa Adm = (total do cooperado + DAR) × taxa de serviço do Parâmetro.
-//  • NF = serviços + VR/VT + DAR + taxa adm. Retenções: IR sobre serviços; PIS, COFINS e ISS sobre a NF.
+//  • NF = serviços + VR/VT + ajuda de custo + DAR + taxa adm. Retenções: IR sobre serviços; PIS, COFINS e ISS sobre a NF.
 //  • Fatura = NF − retenções.
 import type { LinhaFaturamento, ReferenciasValoresFaturamento, VagaValoresReferencia } from '../api/escalaFaturamentoApi';
-import { DIAS_MES, insalubridadeDaVaga } from './adicionalNoturno';
+import { DIAS_MES, insalubridadeDaVaga, valorInformado } from './adicionalNoturno';
 
 export const PERCENTUAL_PERICULOSIDADE = 30;
 export const PERCENTUAL_AD_NOTURNO = 20;
@@ -83,6 +89,7 @@ export interface LinhaValores {
   hora_excedente: number;
   vr: number;
   vt: number;
+  ajuda_custo: number;
   total_cooperado: number;
   servicos_prestados: number;
   prov_dar: number;
@@ -98,7 +105,7 @@ export interface LinhaValores {
 
 const ZERO = {
   unidade: '' as const, quantidade: 0, valor_unitario: 0, valor_hora: 0, remuneracao: 0, insalubridade: 0, periculosidade: 0,
-  ad_noturno: 0, hora_excedente: 0, vr: 0, vt: 0, total_cooperado: 0, servicos_prestados: 0, prov_dar: 0,
+  ad_noturno: 0, hora_excedente: 0, vr: 0, vt: 0, ajuda_custo: 0, total_cooperado: 0, servicos_prestados: 0, prov_dar: 0,
   taxa_adm_percentual: null, taxa_adm: 0, nf: 0, ret_ir: 0, ret_pis: 0, ret_cofins: 0, ret_iss: 0, fatura: 0,
 };
 
@@ -155,17 +162,38 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
   const pericUnit = insalUnit === 0 && vaga.periculosidade ? salario * (PERCENTUAL_PERICULOSIDADE / 100) : 0;
   const valorHora = horasBase > 0 ? (salario + insalUnit + pericUnit) / horasBase : 0;
 
-  const adNoturno = vaga.adicional_noturno ? valorHora * (PERCENTUAL_AD_NOTURNO / 100) * (Number(l.ad_noturno) || 0) : 0;
+  // Valores (R$) informados na vaga do Parâmetro, na unidade da remuneração
+  const anInformado = valorInformado(vaga.valor_adicional_noturno);
+  const darInformado = valorInformado(vaga.valor_dar);
+  const ajudaInformada = valorInformado(vaga.valor_ajuda_custo);
+
+  let adNoturno = 0;
+  if (vaga.adicional_noturno && anInformado !== null) {
+    if (unidade === 'plantão') {
+      const plNoturnos = Number(l.pl_noturno) || 0;
+      adNoturno = anInformado * plNoturnos;
+      if (plNoturnos === 0 && Number(l.ad_noturno) > 0) {
+        pendencias.push(`${l.ad_noturno} h noturnas apuradas sem plantão noturno: o adicional noturno da vaga é por plantão noturno.`);
+      }
+    } else {
+      adNoturno = anInformado * quantidade;
+    }
+  } else if (vaga.adicional_noturno) {
+    adNoturno = valorHora * (PERCENTUAL_AD_NOTURNO / 100) * (Number(l.ad_noturno) || 0);
+  }
   if (!vaga.adicional_noturno && Number(l.ad_noturno) > 0) {
     pendencias.push(`${l.ad_noturno} h noturnas apuradas, mas a vaga está com Ad. Noturno = Não no Parâmetro.`);
   }
   const horaExcedente = valorHora * FATOR_HORA_EXCEDENTE * (Number(l.hora_excedente) || 0);
   const vr = (Number(vaga.valor_vr_dia) || 0) * diasAjuda;
   const vt = (Number(vaga.valor_vt_dia) || 0) * diasAjuda;
+  const ajudaCusto = (ajudaInformada ?? 0) * quantidade;
 
   const servicos = r2(remuneracao) + r2(insalubridade) + r2(periculosidade) + r2(adNoturno) + r2(horaExcedente);
-  const totalCooperado = servicos + r2(vr) + r2(vt);
-  const provDar = r2(servicos * (p.dar / 100));
+  const totalCooperado = servicos + r2(vr) + r2(vt) + r2(ajudaCusto);
+  const provDar = darInformado !== null
+    ? r2(darInformado * quantidade + r2(horaExcedente) * (p.dar / 100))
+    : r2(servicos * (p.dar / 100));
 
   const taxaPct = (l.unidade_id != null && p.taxaAdmPorUnidade.has(l.unidade_id))
     ? p.taxaAdmPorUnidade.get(l.unidade_id)!
@@ -173,7 +201,7 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
   if (taxaPct === null) pendencias.push('Taxa de serviço não informada no Parâmetro.');
   const taxaAdm = r2((totalCooperado + provDar) * ((taxaPct ?? 0) / 100));
 
-  const nf = r2(servicos + r2(vr) + r2(vt) + provDar + taxaAdm);
+  const nf = r2(servicos + r2(vr) + r2(vt) + r2(ajudaCusto) + provDar + taxaAdm);
   const retIr = r2(servicos * (p.irrf / 100));
   const retPis = r2(nf * (p.pis / 100));
   const retCofins = r2(nf * (p.cofins / 100));
@@ -191,6 +219,7 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
     hora_excedente: r2(horaExcedente),
     vr: r2(vr),
     vt: r2(vt),
+    ajuda_custo: r2(ajudaCusto),
     total_cooperado: r2(totalCooperado),
     servicos_prestados: r2(servicos),
     prov_dar: provDar,
@@ -222,6 +251,7 @@ export const COLUNAS_VALORES: { titulo: string; chave: ChaveValor; moeda: boolea
   { titulo: 'HORA EXCEDENTE', chave: 'hora_excedente', moeda: true },
   { titulo: 'AJUDA CUSTO VR', chave: 'vr', moeda: true },
   { titulo: 'AJUDA CUSTO VT', chave: 'vt', moeda: true },
+  { titulo: 'AJUDA DE CUSTO', chave: 'ajuda_custo', moeda: true },
   { titulo: 'TOTAL COOPERADO', chave: 'total_cooperado', moeda: true },
   { titulo: 'SERV. PRESTADOS', chave: 'servicos_prestados', moeda: true },
   { titulo: 'PROV. DAR', chave: 'prov_dar', moeda: true },

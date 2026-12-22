@@ -35,6 +35,8 @@ export const CAMPOS_AJUSTAVEIS = CAMPOS_APURACAO.filter((c) => !CAMPOS_ORIGEM.in
 const CAMPOS_PARAMETRO_VAGA = [
   'salario_base', 'tipo_escala', 'recebe_por', 'adicional_noturno', 'periculosidade', 'insalubridade',
   'premio_incentivo', 'valor_vr_dia', 'valor_vt_dia', 'dsr_percentual', 'desconta_pausa', 'desconta_refeicao',
+  // Valores (R$) informados na vaga do Parâmetro (2026-12-22), usados na planilha de faturamento com valores
+  'valor_insalubridade', 'valor_adicional_noturno', 'valor_dar', 'valor_ajuda_custo',
 ];
 
 // Regras que dependem de confirmação da ATESA — exibidas na tela e não aplicadas como definitivas
