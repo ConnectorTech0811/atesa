@@ -19,6 +19,8 @@ import {
 } from '../../../shared/src/d4signFluxo.js';
 import { inserirDocumento, registrarAuditoria, criarAlerta } from './beneficiosRepository.js';
 
+// O histórico (ra_auditoria.acao) só aceita criacao/edicao/...: as mudanças de etapa entram como 'edicao',
+// com a etapa anterior e a nova em valor_anterior/valor_novo.
 export const TIPO_DOC_FICHA_ASSINADA = 'ficha_adesao_assinada';
 const EMAIL_VALIDO = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -184,7 +186,7 @@ export async function cancelarAssinatura(id, motivo, usuario) {
     [etapa, texto.slice(0, 500), usuario?.nome || null, etapa, id]
   );
   await registrarAuditoria({
-    candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'cancelamento',
+    candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'edicao',
     valorAnterior: reg.etapa, valorNovo: etapa, observacao: `Assinatura eletrônica cancelada: ${texto}`,
     usuarioId: usuario?.id, usuarioNome: usuario?.nome,
   });
@@ -204,7 +206,7 @@ export async function tentarNovamente(id, usuario) {
     [etapa, id]
   );
   await registrarAuditoria({
-    candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'nova_tentativa',
+    candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'edicao',
     valorAnterior: 'erro', valorNovo: etapa, observacao: 'Nova tentativa de envio à D4Sign.', usuarioId: usuario?.id, usuarioNome: usuario?.nome,
   });
   dispararFila();
@@ -306,7 +308,7 @@ async function gravarResultado(reg, res) {
     sets.push('documento_assinado_id = ?', 'concluido_em = NOW()');
     vals.push(docId);
     await registrarAuditoria({
-      candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'conclusao',
+      candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'edicao',
       valorAnterior: reg.etapa, valorNovo: 'concluido', observacao: 'Ficha de adesão assinada por todos na D4Sign; PDF assinado salvo nos documentos.',
       usuarioNome: 'D4Sign',
     });
@@ -314,7 +316,7 @@ async function gravarResultado(reg, res) {
   }
   if (res.etapa === 'cancelado') {
     await registrarAuditoria({
-      candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'cancelado',
+      candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'edicao',
       valorAnterior: reg.etapa, valorNovo: 'cancelado', observacao: res.situacao || reg.motivo_cancelamento || 'Cancelado na D4Sign.', usuarioNome: 'D4Sign',
     });
   }
@@ -337,7 +339,7 @@ async function gravarFalha(reg, e) {
   await pool.query(`${sql} WHERE id = ?`, vals);
   if (f.etapa === 'erro') {
     await registrarAuditoria({
-      candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'erro',
+      candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'edicao',
       valorAnterior: reg.etapa, valorNovo: 'erro', observacao: `Envio à D4Sign parou: ${f.ultimo_erro}`, usuarioNome: 'D4Sign',
     });
     await criarAlerta(reg.candidato_id, 'assinatura_eletronica', `⚠️ O envio da ficha de adesão à D4Sign parou com erro: ${f.ultimo_erro}`);

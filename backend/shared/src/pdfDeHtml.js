@@ -37,7 +37,8 @@ export async function htmlParaPdf(html, { timeoutMs = 90000, execFileImpl = exec
     const args = [
       '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
       '--disable-extensions', '--no-first-run', '--no-default-browser-check',
-      '--blink-settings=scriptEnabled=false', '--no-pdf-header-footer',
+      // Scripts ficam bloqueados pela CSP (--blink-settings=scriptEnabled=false impede o Chromium de gerar o PDF)
+      '--no-pdf-header-footer',
       `--user-data-dir=${path.join(pasta, 'perfil')}`,
       `--print-to-pdf=${saida}`,
       `file://${entrada}`,
