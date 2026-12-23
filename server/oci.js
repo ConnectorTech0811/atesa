@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import api from '../api/index.js';
+import { iniciarFilaD4sign } from '../backend/beneficios-service/src/repositories/assinaturasD4signRepository.js';
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(raiz, 'frontend', 'dist');
@@ -62,6 +63,8 @@ servidor.get('*', (_req, res) => {
 
 const http = servidor.listen(porta, () => {
   console.log(`[oci] ${process.env.COOPERATIVA || 'cooperativa'} ouvindo na porta ${porta} (versão ${process.env.VERSAO || 'local'})`);
+  // Assinatura eletrônica: só liga com a chave da D4Sign no .env da cooperativa
+  try { iniciarFilaD4sign(); } catch (e) { console.error('[d4sign] não foi possível ligar a fila:', e?.message || e); }
 });
 
 // Parada limpa ao atualizar o container (docker stop envia SIGTERM).

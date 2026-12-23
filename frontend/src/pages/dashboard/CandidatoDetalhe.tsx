@@ -15,7 +15,7 @@ import {
 } from '../../api/raApi';
 import {
   DadosSensiveis, DadosBancarios, Documento, Descontos, OutroDesconto, RegistroAuditoria, QualificacaoCatalogo, CotaMensal,
-  ROTULO_TIPO_DOC, TipoDocumento, ContatosEmergencia, PropostaAdesao,
+  ROTULO_TIPO_DOC, TIPOS_DOC_DO_SISTEMA, TipoDocumento, ContatosEmergencia, PropostaAdesao,
   obterDadosSensiveis, salvarDadosSensiveis,
   obterDadosBancarios, salvarDadosBancarios,
   listarDocumentos, enviarDocumento, validarDocumento, rejeitarDocumento, removerDocumento, abrirDocumento,
@@ -1768,7 +1768,7 @@ const CandidatoDetalhe: React.FC<Props> = ({ candidato: candInicial, alocacoes: 
                 <div style={{ flex: 1, minWidth: 180 }}>
                   <Campo label="Tipo do documento">
                     <select style={select} value={tipoUpload} onChange={(e) => setTipoUpload(e.target.value as TipoDocumento)}>
-                      {(Object.entries(ROTULO_TIPO_DOC) as [TipoDocumento, string][]).map(([k, v]) => (
+                      {(Object.entries(ROTULO_TIPO_DOC) as [TipoDocumento, string][]).filter(([k]) => !TIPOS_DOC_DO_SISTEMA.includes(k)).map(([k, v]) => (
                         <option key={k} value={k}>{v}</option>
                       ))}
                     </select>

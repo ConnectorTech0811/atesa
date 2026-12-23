@@ -31,7 +31,9 @@ RUN npm install --omit=dev --no-audit --no-fund
 # --- final ---
 FROM node:22-alpine
 ENV NODE_ENV=production TZ=America/Sao_Paulo PORT=3000
-RUN apk add --no-cache tzdata wget
+# Chromium: gera o PDF da ficha de adesão para a assinatura eletrônica (D4Sign), com o mesmo layout da impressão
+RUN apk add --no-cache tzdata wget chromium font-liberation font-noto
+ENV CHROMIUM_PATH=/usr/bin/chromium-browser
 WORKDIR /app
 COPY --from=dependencias /app/node_modules ./node_modules
 COPY package.json ./

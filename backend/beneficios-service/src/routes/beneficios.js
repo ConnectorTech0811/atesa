@@ -39,6 +39,10 @@ import {
 import { buscarCandidatoPorId } from '../repositories/candidatosRepository.js';
 import { podeVerInterno } from '../utils/acessoInterno.js';
 import esocialRoutes from './esocial.js';
+import {
+  situacaoD4sign, listarAssinaturas, buscarAssinatura, solicitarAssinaturaFicha,
+  cancelarAssinatura, tentarNovamente, receberAviso,
+} from '../repositories/assinaturasD4signRepository.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Em produção serverless (Vercel) o filesystem é read-only — usa /tmp como fallback temporário
@@ -78,7 +82,95 @@ const ROTULO_TIPO_DOC = {
   foto_3x4: 'Foto 3x4', rg_frente: 'RG (frente)', rg_verso: 'RG (verso)', cpf: 'CPF', pis: 'PIS',
   comprovante_residencia: 'Comprovante de Residência', comprovante_bancario: 'Comprovante Bancário',
   cnh: 'CNH', certificado: 'Certificado/Diploma', contrato: 'Contrato', outro: 'Outro',
+  ficha_adesao_assinada: 'Ficha de adesão assinada (D4Sign)',
 };
+
+// ── Assinatura eletrônica D4Sign (2026-12-23) ───────────────────────────────
+// Mesmas permissões da tela Suporte à Adesão (RA ou Benefícios). Cooperado interno: só quem pode vê-lo.
+const PERMISSOES_ASSINATURA = ['ra', 'beneficios'];
+
+async function cooperadoAcessivel(req, res, candidatoId) {
+  const c = await buscarCandidatoPorId(candidatoId);
+  if (!c) { res.status(404).json({ erro: 'Cooperado não encontrado.' }); return null; }
+  if (c.tipo_contratacao === 'interno' && !podeVerInterno(req)) {
+    res.status(403).json({ erro: 'Acesso restrito: cooperado interno.' });
+    return null;
+  }
+  return c;
+}
+
+function responderErro(res, e, padrao) {
+  const status = Number(e?.status) || 500;
+  if (status >= 500) console.error(padrao, e);
+  res.status(status).json({ erro: status >= 500 ? padrao : e.message });
+}
+
+router.get('/d4sign/situacao', (req, res) => {
+  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
+  res.json(situacaoD4sign());
+});
+
+router.get('/candidatos/:id/assinaturas', async (req, res) => {
+  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
+  try {
+    if (!(await cooperadoAcessivel(req, res, req.params.id))) return;
+    res.json(await listarAssinaturas(req.params.id));
+  } catch (e) { responderErro(res, e, 'Erro ao listar as assinaturas eletrônicas.'); }
+});
+
+router.post('/candidatos/:id/assinaturas/ficha-adesao', async (req, res) => {
+  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
+  try {
+    if (!(await cooperadoAcessivel(req, res, req.params.id))) return;
+    const reg = await solicitarAssinaturaFicha(req.params.id, req.body?.html, u);
+    res.status(201).json(reg);
+  } catch (e) { responderErro(res, e, 'Erro ao enviar a ficha para assinatura eletrônica.'); }
+});
+
+router.get('/assinaturas/:id/pdf-enviado', async (req, res) => {
+  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
+  try {
+    const reg = await buscarAssinatura(req.params.id, { comPdf: true });
+    if (!reg || !reg.pdf_original) return res.status(404).json({ erro: 'PDF não encontrado.' });
+    if (!(await cooperadoAcessivel(req, res, reg.candidato_id))) return;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${String(reg.nome_arquivo || 'ficha.pdf').replace(/[^\w.-]/g, '_')}"`);
+    res.send(reg.pdf_original);
+  } catch (e) { responderErro(res, e, 'Erro ao abrir o PDF enviado.'); }
+});
+
+router.post('/assinaturas/:id/cancelar', async (req, res) => {
+  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
+  try {
+    const reg = await buscarAssinatura(req.params.id);
+    if (!reg) return res.status(404).json({ erro: 'Envio não encontrado.' });
+    if (!(await cooperadoAcessivel(req, res, reg.candidato_id))) return;
+    res.json(await cancelarAssinatura(req.params.id, req.body?.motivo, u));
+  } catch (e) { responderErro(res, e, 'Erro ao cancelar a assinatura eletrônica.'); }
+});
+
+router.post('/assinaturas/:id/tentar-novamente', async (req, res) => {
+  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
+  try {
+    const reg = await buscarAssinatura(req.params.id);
+    if (!reg) return res.status(404).json({ erro: 'Envio não encontrado.' });
+    if (!(await cooperadoAcessivel(req, res, reg.candidato_id))) return;
+    res.json(await tentarNovamente(req.params.id, u));
+  } catch (e) { responderErro(res, e, 'Erro ao tentar o envio de novo.'); }
+});
+
+// Aviso da D4Sign (sem login): protegido pelo segredo no endereço e, se configurado, pelo Content-Hmac.
+// A D4Sign manda em form-data.
+router.post('/d4sign/webhook/:segredo', multer().none(), async (req, res) => {
+  try {
+    const r = await receberAviso(req.params.segredo, req.body || {}, req.headers);
+    res.json({ ok: true, ...r });
+  } catch (e) {
+    const status = Number(e?.status) || 500;
+    if (status >= 500) console.error('[d4sign] aviso:', e);
+    res.status(status).json({ erro: status >= 500 ? 'Erro ao processar o aviso.' : e.message });
+  }
+});
 
 // ── Dados Sensíveis ───────────────────────────────────────────────────────────
 router.get('/candidatos/:id/dados-sensiveis', async (req, res) => {

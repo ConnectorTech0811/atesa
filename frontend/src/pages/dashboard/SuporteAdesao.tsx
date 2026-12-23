@@ -12,6 +12,7 @@ import {
 } from '../../api/raApi';
 import { abrirDocumento } from '../../api/beneficiosApi';
 import { gerarPdfAdesaoCompleta } from '../../utils/pdfAdesaoCooperado';
+import AssinaturaD4sign from './AssinaturaD4sign';
 import {
   IconSearch,
   IconPin,
@@ -740,6 +741,9 @@ const SuporteAdesao: React.FC = () => {
                     </div>
                   </div>
                 )}
+
+                {/* Assinatura eletrônica D4Sign (2026-12-23): só aparece com a D4Sign configurada */}
+                <AssinaturaD4sign detalhe={detalheCooperado} />
 
                 {/* Seletor Principal de Abas */}
                 <div style={{ display: 'flex', borderBottom: '1px solid #e5e7eb', background: '#fff', padding: '0 24px' }}>

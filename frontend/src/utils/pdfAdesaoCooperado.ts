@@ -16,6 +16,7 @@ const ROTULOS_DOCS: Record<string, string> = {
   carteira_trabalho: 'Carteira de Trabalho (CTPS)',
   declaracao_adesao: 'Declaração Manuscrita de Livre Adesão (Pág. 1)',
   outros: 'Outro Documento Comprobatório',
+  ficha_adesao_assinada: 'Ficha de Adesão Assinada (D4Sign)',
 };
 
 // Converte URL de imagem para Base64 Data URL
@@ -212,6 +213,26 @@ const rad = (cond: boolean) => (cond ? '<span class="box-rad checked">●</span>
  * Gera e abre o Dossiê Completo Original de Adesão do Cooperado em PDF (15 Páginas Oficiais Idênticas à Matriz Física)
  */
 export async function gerarPdfAdesaoCompleta(detalhe: SuporteCooperadoDetalhe) {
+  const html = await montarHtmlAdesao(detalhe, true);
+  const janela = window.open('', '_blank', 'width=1150,height=920,scrollbars=yes,resizable=yes');
+  if (!janela) {
+    alert('Permita a abertura de pop-ups no seu navegador para visualizar e salvar o PDF.');
+    return;
+  }
+  janela.document.open();
+  janela.document.write(html);
+  janela.document.close();
+}
+
+/**
+ * D4Sign (2026-12-23): a mesma ficha, sem o comando de impressão, para o servidor gerar o PDF
+ * que vai para a assinatura eletrônica. O layout é o mesmo da impressão.
+ */
+export function montarHtmlAdesaoParaAssinatura(detalhe: SuporteCooperadoDetalhe): Promise<string> {
+  return montarHtmlAdesao(detalhe, false);
+}
+
+async function montarHtmlAdesao(detalhe: SuporteCooperadoDetalhe, imprimir: boolean): Promise<string> {
   let dados: Record<string, any> = {};
   try {
     if (detalhe.dados_json) {
@@ -267,12 +288,6 @@ export async function gerarPdfAdesaoCompleta(detalhe: SuporteCooperadoDetalhe) {
 
   const docFoto3x4 = docsComImagens.find(d => d.tipo === 'foto_3x4' && d.base64);
   const docDeclaracaoManuscrita = docsComImagens.find(d => d.tipo === 'declaracao_adesao' && d.base64);
-
-  const janela = window.open('', '_blank', 'width=1150,height=920,scrollbars=yes,resizable=yes');
-  if (!janela) {
-    alert('Permita a abertura de pop-ups no seu navegador para visualizar e salvar o PDF.');
-    return;
-  }
 
   // Header padrão idêntico aos documentos originais
   const renderHeaderOficial = (tituloBarra: string) => `
@@ -1753,19 +1768,17 @@ export async function gerarPdfAdesaoCompleta(detalhe: SuporteCooperadoDetalhe) {
     `;
   })()}
 
-  <script>
+  ${imprimir ? `<script>
     window.addEventListener('load', function() {
       setTimeout(function() {
         window.focus();
         window.print();
       }, 500);
     });
-  </script>
+  </script>` : ''}
 </body>
 </html>
   `;
 
-  janela.document.open();
-  janela.document.write(html);
-  janela.document.close();
+  return html;
 }

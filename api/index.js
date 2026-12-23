@@ -177,7 +177,10 @@ app.use('/api', (req, res, next) => {
   if (
     req.path.startsWith('/auth') ||
     req.path === '/health' ||
-    req.path.includes('/portal')
+    req.path.includes('/portal') ||
+    // Aviso da D4Sign (2026-12-23): sem login, conferido pelo segredo no endereço
+    req.path.startsWith('/d4sign/webhook/') ||
+    req.path.startsWith('/beneficios/d4sign/webhook/')
   ) {
     return next();
   }
