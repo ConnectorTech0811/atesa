@@ -45,12 +45,17 @@ export interface DiaApontamentoInterno {
   saldoMin: number | null;
   incompleto: boolean;
   observacao: { motivo: string; autor_nome: string | null; em: string } | null;
+  /** Status do dia (Folga, DSR, DAR, Licença...) aplicado na Equipe (ajustes). */
+  status?: { valor: string; rotulo: string; observacao: string | null; autor_nome: string | null } | null;
 }
+
+export interface OpcaoStatusDia { valor: string; rotulo: string }
 
 export interface MesApontamentoInterno {
   usuario: { id: number; nome: string; gestor_nome: string | null; horario: HorarioInterno };
   previstoMin: number | null;
   dias: DiaApontamentoInterno[];
+  statusOpcoes?: OpcaoStatusDia[];
 }
 
 export interface MembroEquipe {
@@ -64,8 +69,8 @@ export interface MembroEquipe {
 export interface AjusteHistorico {
   id: number;
   data: string;
-  antes: MarcasDia;
-  depois: MarcasDia;
+  antes: MarcasDia & { status?: string | null };
+  depois: MarcasDia & { status?: string | null };
   motivo: string;
   autor_nome: string | null;
   autor_perfil: string | null;
@@ -88,6 +93,12 @@ export const ajustarDiaApontamento = (
   data: string,
   dados: Partial<Record<TipoMarcacaoInterna, string>> & { motivo: string },
 ) => apiPut<{ ok: boolean }>(`${BASE}/usuarios/${usuarioId}/dias/${data}`, dados);
+
+export const aplicarStatusDiasApontamento = (usuarioId: number, dados: { datas: string[]; status: string; observacao?: string }) =>
+  apiPost<{ ok: boolean; dias: number }>(`${BASE}/usuarios/${usuarioId}/status`, dados);
+
+export const removerStatusDiasApontamento = (usuarioId: number, datas: string[]) =>
+  apiPost<{ ok: boolean; dias: number }>(`${BASE}/usuarios/${usuarioId}/status/remover`, { datas });
 
 // ── Formatação ────────────────────────────────────────────────────────────────
 /** 'AAAA-MM-DD HH:MM:SS' → 'HH:MM' (com '+1' quando cai no dia seguinte ao da jornada). */

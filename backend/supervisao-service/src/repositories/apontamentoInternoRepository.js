@@ -5,6 +5,7 @@
 // O horário de cada marcação é o do servidor, no fuso de São Paulo: o relógio do computador não vale.
 import { pool } from '../config/database.js';
 import { horaParaMin, validarHorarioCadastro } from '../../../shared/src/horarioInterno.js';
+import { STATUS_AJUSTE_DIA } from './ajustesDiaRepository.js';
 
 export { horaParaMin, validarHorarioCadastro };
 
@@ -22,7 +23,7 @@ export const ROTULOS = {
 /** Mesmas regras do App do Cooperado (frontend/src/pages/regrasJornadaApp.ts). */
 export const ANTECEDENCIA_ENTRADA_MIN = 15;
 export const PERMANENCIA_MINIMA_MIN = 60;
-/** Jornada aberta há mais que isso não recebe mais marcações pelo computador (só ajuste do gestor). */
+/** Jornada noturna aberta há mais que isso não recebe mais marcações pelo computador (só ajuste do gestor). */
 const JORNADA_ABERTA_MAX_HORAS = 20;
 const FUSO = 'America/Sao_Paulo';
 
@@ -70,6 +71,18 @@ export function garantirEstruturaApontamentoInterno() {
         autor_perfil VARCHAR(40) NULL,
         criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_aih_usuario_data (usuario_id, data)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+      // Status do dia (Equipe → ajustes, 2026-12-23): mesma lista da tela Ajuste da Supervisão (Folga, DSR, DAR...)
+      await pool.query(`CREATE TABLE IF NOT EXISTS apontamentos_internos_status (
+        usuario_id INT NOT NULL,
+        data DATE NOT NULL,
+        status VARCHAR(40) NOT NULL,
+        observacao VARCHAR(500) NULL,
+        autor_id INT NULL,
+        autor_nome VARCHAR(150) NULL,
+        autor_perfil VARCHAR(40) NULL,
+        atualizado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (usuario_id, data)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
     })().catch((e) => { estrutura = null; throw e; });
   }
@@ -214,14 +227,24 @@ async function marcasDoDia(usuarioId, data) {
   return { marcas, origens };
 }
 
-/** Jornada em que a próxima marcação cai: a de ontem se ainda estiver aberta (até 20 h), senão a de hoje. */
-async function jornadaAtual(usuarioId, agora) {
+/**
+ * true = a jornada de ontem ainda recebe marcações hoje. O ciclo recomeça a cada dia, mesmo com o dia
+ * anterior incompleto (pedido do Caio, 2026-12-23: o dia incompleto fica para ajuste do gestor). Só continua
+ * se o horário do cadastro vira a noite (fim do expediente antes da entrada) e até 20 h após a entrada.
+ */
+export function continuaJornadaDeOntem(marcasOntem, horario, agora) {
+  if (!marcasOntem?.entrada || marcasOntem.saida) return false;
+  const viraNoite = horario?.entrada && horario?.saida && horaParaMin(horario.saida) < horaParaMin(horario.entrada);
+  if (!viraNoite) return false;
+  const horas = (dataHoraMs(agora.dataHora) - dataHoraMs(marcasOntem.entrada)) / 3600000;
+  return horas <= JORNADA_ABERTA_MAX_HORAS;
+}
+
+/** Jornada em que a próxima marcação cai: a de ontem só em horário noturno ainda aberto; senão a de hoje. */
+async function jornadaAtual(usuarioId, agora, horario) {
   const ontem = somarDias(agora.data, -1);
   const doOntem = await marcasDoDia(usuarioId, ontem);
-  if (doOntem.marcas.entrada && !doOntem.marcas.saida) {
-    const horas = (dataHoraMs(agora.dataHora) - dataHoraMs(doOntem.marcas.entrada)) / 3600000;
-    if (horas <= JORNADA_ABERTA_MAX_HORAS) return { data: ontem, ...doOntem };
-  }
+  if (continuaJornadaDeOntem(doOntem.marcas, horario, agora)) return { data: ontem, ...doOntem };
   return { data: agora.data, ...(await marcasDoDia(usuarioId, agora.data)) };
 }
 
@@ -250,7 +273,7 @@ export async function contexto(solicitante, opcoes, agora = agoraSaoPaulo()) {
   const habilitado = Boolean(u?.apontamento_interno && u?.ativo);
   let jornada = null;
   if (habilitado) {
-    const j = await jornadaAtual(u.id, agora);
+    const j = await jornadaAtual(u.id, agora, u.horario);
     const proximas = proximasMarcacoes(j.marcas).map((tipo) => ({
       tipo, rotulo: ROTULOS[tipo], bloqueio: motivoBloqueio(tipo, { marcas: j.marcas, horario: u.horario, agora }),
     }));
@@ -273,7 +296,7 @@ export async function marcar(solicitante, tipo, ip, agora = agoraSaoPaulo()) {
   const u = await obterUsuarioInterno(solicitante.id);
   if (!u?.apontamento_interno || !u.ativo) throw erro(403, 'O Apontamento não está liberado para o seu usuário. Fale com o administrador.');
   if (!u.horario.entrada || !u.horario.saida_almoco || !u.horario.retorno_almoco || !u.horario.saida) throw erro(400, 'Seu horário de trabalho ainda não foi configurado no Cadastro de Usuários.');
-  const j = await jornadaAtual(u.id, agora);
+  const j = await jornadaAtual(u.id, agora, u.horario);
   const bloqueio = motivoBloqueio(tipo, { marcas: j.marcas, horario: u.horario, agora });
   if (bloqueio) throw erro(409, bloqueio);
   try {
@@ -311,6 +334,14 @@ export async function diasDoMes(usuarioId, mes) {
        FROM apontamentos_internos_historico WHERE usuario_id = ? AND data BETWEEN ? AND ? ORDER BY id`,
     [u.id, inicio, fim]
   );
+  const [statusLinhas] = await pool.query(
+    `SELECT DATE_FORMAT(data, '%Y-%m-%d') AS data, status, observacao, autor_nome
+       FROM apontamentos_internos_status WHERE usuario_id = ? AND data BETWEEN ? AND ?`,
+    [u.id, inicio, fim]
+  );
+  const statusDia = new Map(statusLinhas.map((l) => [l.data, {
+    valor: l.status, rotulo: STATUS_AJUSTE_DIA[l.status] ?? l.status, observacao: l.observacao, autor_nome: l.autor_nome,
+  }]));
   const previstoMin = minutosPrevistos(u.horario);
   const porDia = new Map();
   for (const m of marcacoes) {
@@ -333,12 +364,14 @@ export async function diasDoMes(usuarioId, mes) {
       saldoMin,
       incompleto: Boolean(d.marcas.entrada) && !d.marcas.saida,
       observacao: obs.get(data) ?? null,
+      status: statusDia.get(data) ?? null,
     });
   }
   return {
     usuario: { id: u.id, nome: u.nome, gestor_nome: u.gestor_nome, horario: u.horario },
     previstoMin,
     dias,
+    statusOpcoes: Object.entries(STATUS_AJUSTE_DIA).map(([valor, rotulo]) => ({ valor, rotulo })),
   };
 }
 
@@ -411,6 +444,73 @@ export async function ajustarDia(alvoId, data, corpo, autor) {
     conn.release();
   }
   return { ok: true };
+}
+
+function validarDatas(datas) {
+  const lista = [...new Set((Array.isArray(datas) ? datas : []).map(String))];
+  if (!lista.length) throw erro(400, 'Selecione os dias.');
+  if (lista.length > 62) throw erro(400, 'Selecione no máximo 62 dias por vez.');
+  if (lista.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d))) throw erro(400, 'Data inválida.');
+  return lista.sort();
+}
+
+const textoStatus = (s) => (s ? STATUS_AJUSTE_DIA[s] ?? s : 'sem status');
+
+/**
+ * Aplica um status (Folga, DSR, DAR, Licença...) aos dias selecionados de um cooperado interno, substituindo
+ * o anterior. Não muda as marcações nem o saldo. Fica no histórico de ajustes com autor e observação.
+ */
+export async function aplicarStatusDias(alvoId, { datas, status, observacao } = {}, autor) {
+  await garantirEstruturaApontamentoInterno();
+  if (!STATUS_AJUSTE_DIA[status]) throw erro(400, 'Selecione o status do ajuste.');
+  const dias = validarDatas(datas);
+  const obs = String(observacao ?? '').trim().slice(0, 500) || null;
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [antes] = await conn.query(
+      `SELECT DATE_FORMAT(data, '%Y-%m-%d') AS data, status FROM apontamentos_internos_status WHERE usuario_id = ? AND data IN (?) FOR UPDATE`,
+      [Number(alvoId), dias]
+    );
+    const anterior = new Map(antes.map((l) => [l.data, l.status]));
+    await conn.query(
+      `INSERT INTO apontamentos_internos_status (usuario_id, data, status, observacao, autor_id, autor_nome, autor_perfil) VALUES ?
+       ON DUPLICATE KEY UPDATE status = VALUES(status), observacao = VALUES(observacao), autor_id = VALUES(autor_id),
+         autor_nome = VALUES(autor_nome), autor_perfil = VALUES(autor_perfil)`,
+      [dias.map((d) => [Number(alvoId), d, status, obs, autor.id ?? null, autor.nome ?? null, autor.perfil ?? null])]
+    );
+    await conn.query(
+      `INSERT INTO apontamentos_internos_historico (usuario_id, data, antes, depois, motivo, autor_id, autor_nome, autor_perfil) VALUES ?`,
+      [dias.map((d) => [Number(alvoId), d, JSON.stringify({ status: anterior.get(d) ?? null }), JSON.stringify({ status }),
+        `Status: ${textoStatus(anterior.get(d))} → ${textoStatus(status)}${obs ? ` — ${obs}` : ''}`.slice(0, 500),
+        autor.id ?? null, autor.nome ?? null, autor.perfil ?? null])]
+    );
+    await conn.commit();
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally {
+    conn.release();
+  }
+  return { ok: true, dias: dias.length };
+}
+
+/** Remove o status dos dias selecionados (o dia volta a ser avaliado só pelas marcações). */
+export async function removerStatusDias(alvoId, { datas } = {}, autor) {
+  await garantirEstruturaApontamentoInterno();
+  const dias = validarDatas(datas);
+  const [antes] = await pool.query(
+    `SELECT DATE_FORMAT(data, '%Y-%m-%d') AS data, status FROM apontamentos_internos_status WHERE usuario_id = ? AND data IN (?)`,
+    [Number(alvoId), dias]
+  );
+  if (!antes.length) return { ok: true, dias: 0 };
+  await pool.query('DELETE FROM apontamentos_internos_status WHERE usuario_id = ? AND data IN (?)', [Number(alvoId), antes.map((l) => l.data)]);
+  await pool.query(
+    `INSERT INTO apontamentos_internos_historico (usuario_id, data, antes, depois, motivo, autor_id, autor_nome, autor_perfil) VALUES ?`,
+    [antes.map((l) => [Number(alvoId), l.data, JSON.stringify({ status: l.status }), JSON.stringify({ status: null }),
+      `Status removido: ${textoStatus(l.status)}`, autor.id ?? null, autor.nome ?? null, autor.perfil ?? null])]
+  );
+  return { ok: true, dias: antes.length };
 }
 
 /** Histórico de ajustes de um cooperado interno no mês. */

@@ -53,12 +53,24 @@ describe('estado do plantão', () => {
   const b = (tipoEvento: string, iso: string) => ({ tipoEvento, timestampDispositivo: new Date(iso).toISOString(), dataReferencia: iso.slice(0, 10) });
   it('mantém a entrada de ontem quando o plantão noturno ainda está aberto', () => {
     const lista = [b('jornada_inicio', '2026-11-17T19:00:00'), b('refeicao_inicio', '2026-11-18T01:00:00')];
-    expect(batidasDoPlantao(lista, '2026-11-18').map((x) => x.tipoEvento)).toEqual(['jornada_inicio', 'refeicao_inicio']);
+    const noturna = [{ data: '2026-11-17', hora_inicio: '19:00', hora_fim: '07:00', duracao_minutos: 720 }];
+    expect(batidasDoPlantao(lista, '2026-11-18', noturna, em('2026-11-18T03:00:00')).map((x) => x.tipoEvento)).toEqual(['jornada_inicio', 'refeicao_inicio']);
     expect(temJornadaAberta(lista)).toBe(true);
+  });
+  it('reinicia o ciclo no dia seguinte quando o dia de ontem ficou incompleto (plantão diurno)', () => {
+    const lista = [b('jornada_inicio', '2026-11-17T17:30:00')];
+    const diurna = [{ data: '2026-11-17', hora_inicio: '08:30', hora_fim: '17:30', duracao_minutos: null }];
+    expect(batidasDoPlantao(lista, '2026-11-18', diurna, em('2026-11-18T08:55:00'))).toHaveLength(0);
+    expect(batidasDoPlantao(lista, '2026-11-18', [], em('2026-11-18T08:55:00'))).toHaveLength(0);
+  });
+  it('plantão noturno esquecido aberto não passa de 20 h', () => {
+    const lista = [b('jornada_inicio', '2026-11-17T19:00:00')];
+    const noturna = [{ data: '2026-11-17', hora_inicio: '19:00', hora_fim: '07:00', duracao_minutos: null }];
+    expect(batidasDoPlantao(lista, '2026-11-18', noturna, em('2026-11-18T16:00:00'))).toHaveLength(0);
   });
   it('descarta o plantão de ontem já encerrado', () => {
     const lista = [b('jornada_inicio', '2026-11-17T07:00:00'), b('jornada_fim', '2026-11-17T19:00:00')];
-    expect(batidasDoPlantao(lista, '2026-11-18')).toHaveLength(0);
+    expect(batidasDoPlantao(lista, '2026-11-18', [], em('2026-11-18T08:00:00'))).toHaveLength(0);
     expect(temJornadaAberta(lista)).toBe(false);
   });
 });

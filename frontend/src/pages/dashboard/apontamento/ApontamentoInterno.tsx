@@ -5,7 +5,7 @@ import ModalFormulario from '../financeiro/ModalFormulario';
 import {
   AjusteHistorico, ContextoApontamentoInterno, DiaApontamentoInterno, MembroEquipe, MesApontamentoInterno,
   ROTULO_MARCACAO_INTERNA, TIPOS_MARCACAO_INTERNA, TipoMarcacaoInterna,
-  ajustarDiaApontamento, formatarMinutos, historicoAjustesDe, horaDaMarca, listarEquipeApontamento,
+  ajustarDiaApontamento, aplicarStatusDiasApontamento, removerStatusDiasApontamento, formatarMinutos, historicoAjustesDe, horaDaMarca, listarEquipeApontamento,
   listarMarcacoesDe, listarMinhasMarcacoes, mesAtualISO, obterContextoApontamento, registrarMarcacao, textoHorario,
 } from '../../../api/apontamentoInternoApi';
 
@@ -39,8 +39,15 @@ const TabelaMes: React.FC<{
   mes: MesApontamentoInterno | null;
   carregando: boolean;
   onEditar?: (dia: DiaApontamentoInterno) => void;
-}> = ({ mes, carregando, onEditar }) => {
+  /** Equipe (ajustes): aplica/remove o status dos dias marcados; devolve true se deu certo. */
+  onStatus?: (datas: string[], status: string | null, observacao: string) => Promise<boolean>;
+}> = ({ mes, carregando, onEditar, onStatus }) => {
   const [filtro, setFiltro] = useState<'todos' | 'registro' | 'incompletos'>('todos');
+  const [marcados, setMarcados] = useState<Set<string>>(new Set());
+  const [statusEscolhido, setStatusEscolhido] = useState('');
+  const [obsStatus, setObsStatus] = useState('');
+  const [salvandoStatus, setSalvandoStatus] = useState(false);
+  useEffect(() => { setMarcados(new Set()); }, [mes?.usuario.id, mes?.dias[0]?.data]);
   if (carregando && !mes) return <p style={{ padding: 16, color: '#64748b' }}>Carregando marcações...</p>;
   if (!mes) return null;
   const comRegistro = mes.dias.filter((d) => Object.keys(d.marcas).length > 0);
@@ -48,6 +55,16 @@ const TabelaMes: React.FC<{
   const saldoMes = mes.dias.reduce((s, d) => s + (d.saldoMin ?? 0), 0);
   const totalMes = mes.dias.reduce((s, d) => s + (d.totalMin ?? 0), 0);
   const dias = filtro === 'registro' ? comRegistro : filtro === 'incompletos' ? incompletos : mes.dias;
+  const comSelecao = Boolean(onStatus);
+  const todosMarcados = dias.length > 0 && dias.every((d) => marcados.has(d.data));
+  const alternar = (data: string) => setMarcados((s) => { const n = new Set(s); if (n.has(data)) n.delete(data); else n.add(data); return n; });
+  const executarStatus = async (status: string | null) => {
+    if (!onStatus) return;
+    setSalvandoStatus(true);
+    const ok = await onStatus([...marcados], status, obsStatus.trim());
+    setSalvandoStatus(false);
+    if (ok) { setMarcados(new Set()); setStatusEscolhido(''); setObsStatus(''); }
+  };
 
   return (
     <>
@@ -62,10 +79,29 @@ const TabelaMes: React.FC<{
           <button key={id} type="button" className={filtro === id ? 'btn-primary-filter' : 'btn-secondary-filter'} onClick={() => setFiltro(id)}>{rotulo}</button>
         ))}
       </div>
+      {comSelecao && marcados.size > 0 && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '10px 12px', margin: '0 0 12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10 }}>
+          <strong style={{ fontSize: 13, color: '#1e3a8a' }}>{marcados.size} dia(s) · {mes.usuario.nome}</strong>
+          <select className="form-input" style={{ width: 280 }} value={statusEscolhido} onChange={(e) => setStatusEscolhido(e.target.value)}>
+            <option value="">Status do ajuste...</option>
+            {(mes.statusOpcoes ?? []).map((o) => <option key={o.valor} value={o.valor}>{o.rotulo}</option>)}
+          </select>
+          <input className="form-input" style={{ flex: 1, minWidth: 180 }} placeholder="Observação (opcional)" value={obsStatus} maxLength={500} onChange={(e) => setObsStatus(e.target.value)} />
+          <button type="button" className="btn-primary-filter" disabled={!statusEscolhido || salvandoStatus} onClick={() => executarStatus(statusEscolhido)}>Aplicar</button>
+          <button type="button" className="btn-secondary-filter" disabled={salvandoStatus} onClick={() => executarStatus(null)}>Remover status</button>
+          <button type="button" className="btn-secondary-filter" onClick={() => setMarcados(new Set())}>Limpar seleção</button>
+        </div>
+      )}
       <div className="table-responsive">
         <table className="monitoramento-table" style={{ fontSize: 13 }}>
           <thead>
             <tr>
+              {comSelecao && (
+                <th style={{ width: 32 }}>
+                  <input type="checkbox" aria-label="Selecionar todos os dias" checked={todosMarcados}
+                    onChange={() => setMarcados(todosMarcados ? new Set() : new Set(dias.map((d) => d.data)))} />
+                </th>
+              )}
               <th>Data</th><th>Dia</th>
               {TIPOS_MARCACAO_INTERNA.map((t) => <th key={t}>{ROTULO_MARCACAO_INTERNA[t]}</th>)}
               <th>Total</th><th>Saldo</th><th>Situação</th><th>Observação</th>{onEditar && <th />}
@@ -73,7 +109,8 @@ const TabelaMes: React.FC<{
           </thead>
           <tbody>
             {dias.map((d) => (
-              <tr key={d.data}>
+              <tr key={d.data} style={marcados.has(d.data) ? { background: '#eff6ff' } : undefined}>
+                {comSelecao && <td><input type="checkbox" aria-label={`Selecionar ${dataBR(d.data)}`} checked={marcados.has(d.data)} onChange={() => alternar(d.data)} /></td>}
                 <td>{dataBR(d.data)}</td>
                 <td>{diaSemana(d.data)}</td>
                 {TIPOS_MARCACAO_INTERNA.map((t) => <td key={t}>{horaDaMarca(d.marcas[t], d.data) || '—'}</td>)}
@@ -82,7 +119,12 @@ const TabelaMes: React.FC<{
                   {formatarMinutos(d.saldoMin)}
                 </td>
                 <td>
-                  {d.incompleto ? <span className="badge-status badge-pendente"><span className="badge-status-dot" />Incompleto</span>
+                  {d.status && (
+                    <span className="badge-status badge-em-atividade" title={[d.status.observacao, d.status.autor_nome].filter(Boolean).join(' — ') || undefined} style={{ marginRight: 4 }}>
+                      <span className="badge-status-dot" />{d.status.rotulo}
+                    </span>
+                  )}
+                  {d.status && !Object.keys(d.marcas).length ? null : d.incompleto ? <span className="badge-status badge-pendente"><span className="badge-status-dot" />Incompleto</span>
                     : d.ajustado ? <span className="badge-status badge-pendente"><span className="badge-status-dot" />Horário ajustado</span>
                       : Object.keys(d.marcas).length ? <span className="badge-status badge-ativo"><span className="badge-status-dot" />Normal</span> : '—'}
                 </td>
@@ -96,7 +138,7 @@ const TabelaMes: React.FC<{
                 )}
               </tr>
             ))}
-            {!dias.length && <tr><td colSpan={onEditar ? 11 : 10} style={{ textAlign: 'center', color: '#64748b' }}>Nenhum dia neste filtro.</td></tr>}
+            {!dias.length && <tr><td colSpan={(onEditar ? 11 : 10) + (comSelecao ? 1 : 0)} style={{ textAlign: 'center', color: '#64748b' }}>Nenhum dia neste filtro.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -347,7 +389,18 @@ const Equipe: React.FC = () => {
               </div>
               <SeletorMes mes={mes} onChange={setMes} />
             </div>
-            <TabelaMes mes={dados} carregando={carregando} onEditar={setEditando} />
+            <TabelaMes mes={dados} carregando={carregando} onEditar={setEditando} onStatus={async (datas, status, observacao) => {
+              try {
+                if (status) await aplicarStatusDiasApontamento(selecionado.id, { datas, status, observacao });
+                else await removerStatusDiasApontamento(selecionado.id, datas);
+                showToast(status ? 'Status aplicado.' : 'Status removido.', 'success');
+                await carregar();
+                return true;
+              } catch (e) {
+                showToast(e instanceof Error ? e.message : 'Erro ao salvar o status.', 'error');
+                return false;
+              }
+            }} />
           </div>
         )}
 
@@ -362,8 +415,14 @@ const Equipe: React.FC = () => {
                     <tr key={h.id}>
                       <td>{new Date(h.criado_em.replace(' ', 'T')).toLocaleString('pt-BR')}</td>
                       <td>{dataBR(h.data)}</td>
-                      <td>{TIPOS_MARCACAO_INTERNA.map((t) => horaDaMarca(h.antes[t], h.data) || '—').join(' · ')}</td>
-                      <td>{TIPOS_MARCACAO_INTERNA.map((t) => horaDaMarca(h.depois[t], h.data) || '—').join(' · ')}</td>
+                      {'status' in (h.depois ?? {}) ? (
+                        <><td colSpan={2}>Status do dia</td></>
+                      ) : (
+                        <>
+                          <td>{TIPOS_MARCACAO_INTERNA.map((t) => horaDaMarca(h.antes[t], h.data) || '—').join(' · ')}</td>
+                          <td>{TIPOS_MARCACAO_INTERNA.map((t) => horaDaMarca(h.depois[t], h.data) || '—').join(' · ')}</td>
+                        </>
+                      )}
                       <td>{h.motivo}</td>
                       <td>{h.autor_nome}{h.autor_perfil ? ` (${h.autor_perfil})` : ''}</td>
                     </tr>

@@ -122,17 +122,33 @@ export function formatarContagem(ms: number): string {
 
 interface BatidaBasica { tipoEvento: string; timestampDispositivo: string; dataReferencia: string; localId?: string }
 
+/** Jornada de ontem sem saída fica aberta no máximo isso após a entrada (mesmo limite do Apontamento interno). */
+export const JORNADA_ABERTA_MAX_HORAS = 20;
+
+/** true = o plantão da escala vira a noite (termina no dia seguinte ao do início). */
+function viraANoite(e: EscalaPrevistaApp): boolean {
+  const t = criarTurno(String(e.data).slice(0, 10), String(e.hora_inicio).slice(0, 5), String(e.hora_fim ?? '').slice(0, 5), e.duracao_minutos);
+  return Boolean(t && dataISO(t.fim) > dataISO(t.inicio));
+}
+
 /**
- * Batidas que valem para o estado do App: as de hoje e, se a jornada de ontem ainda estiver aberta
- * (plantão noturno que vira o dia), a entrada de ontem e o que veio depois dela.
+ * Batidas que valem para o estado do App. O ciclo de marcações recomeça a cada dia, mesmo que o
+ * cooperado não tenha concluído as marcações de ontem (pedido do Caio, 2026-12-23): o dia incompleto
+ * fica para ajuste da supervisão. Única exceção: plantão noturno que vira o dia — a entrada de ontem e
+ * o que veio depois continuam valendo se a escala de ontem termina hoje, até 20 h após a entrada.
+ * `escalas` = escalas lançadas (ontem a amanhã); sem a lista (dados ainda não carregados) vale só o limite de 20 h.
  */
-export function batidasDoPlantao<T extends BatidaBasica>(lista: T[], hojeISO: string): T[] {
+export function batidasDoPlantao<T extends BatidaBasica>(lista: T[], hojeISO: string, escalas?: EscalaPrevistaApp[] | null, agora: Date = new Date()): T[] {
   const ordenadas = [...lista].sort((a, b) => a.timestampDispositivo.localeCompare(b.timestampDispositivo));
   const ultimaEntrada = [...ordenadas].reverse().find((b) => b.tipoEvento === 'jornada_inicio');
-  const abertaDesde = ultimaEntrada && ultimaEntrada.dataReferencia < hojeISO
-    && !ordenadas.some((b) => b.tipoEvento === 'jornada_fim' && b.timestampDispositivo >= ultimaEntrada.timestampDispositivo)
-    ? ultimaEntrada.timestampDispositivo
-    : null;
+  let abertaDesde: string | null = null;
+  if (ultimaEntrada && ultimaEntrada.dataReferencia < hojeISO
+    && !ordenadas.some((b) => b.tipoEvento === 'jornada_fim' && b.timestampDispositivo >= ultimaEntrada.timestampDispositivo)) {
+    const horas = (agora.getTime() - new Date(ultimaEntrada.timestampDispositivo).getTime()) / 3600000;
+    const noturno = escalas == null
+      || escalas.some((e) => String(e.data).slice(0, 10) === ultimaEntrada.dataReferencia && viraANoite(e));
+    if (noturno && horas <= JORNADA_ABERTA_MAX_HORAS) abertaDesde = ultimaEntrada.timestampDispositivo;
+  }
   return ordenadas.filter((b) => b.dataReferencia >= hojeISO || (abertaDesde !== null && b.timestampDispositivo >= abertaDesde));
 }
 

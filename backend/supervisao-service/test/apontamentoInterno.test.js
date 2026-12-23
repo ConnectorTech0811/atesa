@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  continuaJornadaDeOntem,
   agoraSaoPaulo, validarHorarioCadastro, minutosPrevistos, totaisDoDia, proximasMarcacoes,
   motivoBloqueio, podeAjustar, somarDias,
 } from '../src/repositories/apontamentoInternoRepository.js';
@@ -80,4 +81,15 @@ test('virada de mês e de ano nas datas', () => {
 test('escalista que for cooperada interna alcança as rotas do Apontamento', () => {
   assert.equal(rotaPermitidaParaPerfil('escalista', 'POST', '/api/supervisao/apontamento-interno/marcar', 1), true);
   assert.equal(rotaPermitidaParaPerfil('escalista', 'GET', '/api/supervisao/apontamentos', 1), false);
+});
+
+test('ciclo recomeça no dia seguinte mesmo com o dia anterior incompleto; só horário noturno continua', () => {
+  const diurno = { entrada: '08:30', saida_almoco: '12:00', retorno_almoco: '13:00', saida: '17:30' };
+  const noturno = { entrada: '19:00', saida_almoco: '00:00', retorno_almoco: '01:00', saida: '07:00' };
+  const agora = { data: '2026-12-23', hora: '08:55:00', dataHora: '2026-12-23 08:55:00' };
+  // Caso do Matheus: entrada às 17:30 de ontem, sem as demais marcações → hoje começa jornada nova
+  assert.equal(continuaJornadaDeOntem({ entrada: '2026-12-22 17:30:00' }, diurno, agora), false);
+  assert.equal(continuaJornadaDeOntem({ entrada: '2026-12-22 19:00:00' }, noturno, { ...agora, dataHora: '2026-12-23 03:00:00' }), true);
+  assert.equal(continuaJornadaDeOntem({ entrada: '2026-12-22 19:00:00' }, noturno, { ...agora, dataHora: '2026-12-23 16:00:00' }), false);
+  assert.equal(continuaJornadaDeOntem({ entrada: '2026-12-22 19:00:00', saida: '2026-12-23 07:00:00' }, noturno, agora), false);
 });

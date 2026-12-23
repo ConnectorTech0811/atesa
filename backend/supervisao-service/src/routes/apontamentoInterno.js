@@ -7,6 +7,7 @@ import { obterTipo, obterUsuarioAutenticado } from '../../../shared/src/auth.js'
 import { podeVerCooperadoInterno, usuarioAuditoria } from './acesso.js';
 import {
   contexto, marcar, diasDoMes, ajustarDia, historicoDoMes, listarEquipe, obterUsuarioInterno, podeAjustar,
+  aplicarStatusDias, removerStatusDias,
 } from '../repositories/apontamentoInternoRepository.js';
 
 const router = Router();
@@ -73,8 +74,9 @@ router.get(p3('/apontamento-interno/usuarios/:id/historico'), responder(async (r
   return historicoDoMes(req.params.id, req.query.mes);
 }, 'Erro ao carregar o histórico.'));
 
-router.put(p3('/apontamento-interno/usuarios/:id/dias/:data'), responder(async (req, usuario) => {
-  const alvo = await obterUsuarioInterno(req.params.id);
+/** Só o gestor da área, Raquel, Edilaine e o Administrador ajustam (nunca as próprias marcações). */
+async function exigirAjuste(req, usuario, alvoId) {
+  const alvo = await obterUsuarioInterno(alvoId);
   if (!alvo) throw Object.assign(new Error('Usuário não encontrado.'), { status: 404 });
   if (!podeAjustar({ solicitante: usuario, alvo, ...opcoesDe(req) })) {
     const proprio = Number(alvo.id) === Number(usuario.id);
@@ -82,7 +84,23 @@ router.put(p3('/apontamento-interno/usuarios/:id/dias/:data'), responder(async (
       ? 'Você só pode visualizar as próprias marcações. O ajuste é feito pelo gestor da área, Raquel ou Edilaine.'
       : 'Somente o gestor da área, Raquel e Edilaine podem ajustar estas marcações.'), { status: 403 });
   }
+  return alvo;
+}
+
+router.put(p3('/apontamento-interno/usuarios/:id/dias/:data'), responder(async (req, usuario) => {
+  const alvo = await exigirAjuste(req, usuario, req.params.id);
   return ajustarDia(alvo.id, req.params.data, req.body, usuarioAuditoria(req));
 }, 'Erro ao ajustar as marcações.'));
+
+// Status do dia (Folga, DSR, DAR, Licença...) em vários dias de uma vez
+router.post(p3('/apontamento-interno/usuarios/:id/status'), responder(async (req, usuario) => {
+  const alvo = await exigirAjuste(req, usuario, req.params.id);
+  return aplicarStatusDias(alvo.id, req.body, usuarioAuditoria(req));
+}, 'Erro ao aplicar o status.'));
+
+router.post(p3('/apontamento-interno/usuarios/:id/status/remover'), responder(async (req, usuario) => {
+  const alvo = await exigirAjuste(req, usuario, req.params.id);
+  return removerStatusDias(alvo.id, req.body, usuarioAuditoria(req));
+}, 'Erro ao remover o status.'));
 
 export default router;

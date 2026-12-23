@@ -13,6 +13,7 @@ export const STATUS_AJUSTE_DIA = {
   abonar: 'Abonar',
   ajuste_horario: 'Ajuste horário (cooperado não fez a marcação)',
   ago: 'AGO (Assembleia Geral Ordinária)',
+  dar: 'DAR (Descanso Anual Remunerado)', // pedido do Caio, 2026-12-23; efeito nos valores a confirmar (hoje não muda valores)
   dsr: 'DSR',
   feriado: 'Feriado',
   folga: 'Folga',

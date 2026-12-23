@@ -30,7 +30,7 @@ import {
 import { formatarCPF, formatarDataBR, formatarMoeda, formatarCEP } from '../utils/formatters';
 import EscalasCooperadoApp from './EscalasCooperadoApp';
 import { LISTA_BANCOS_BRASIL } from '../data/bancos';
-import { ANTECEDENCIA_MAXIMA_ENTRADA_MIN, PERMANENCIA_MINIMA_JORNADA_MIN, batidasDoPlantao, formatarContagem, formatarHoraMin, janelaEntrada, msParaLiberarFimJornada, temJornadaAberta } from './regrasJornadaApp';
+import { EscalaPrevistaApp, ANTECEDENCIA_MAXIMA_ENTRADA_MIN, PERMANENCIA_MINIMA_JORNADA_MIN, batidasDoPlantao, formatarContagem, formatarHoraMin, janelaEntrada, msParaLiberarFimJornada, temJornadaAberta } from './regrasJornadaApp';
 
 interface ForcaSenha {
   score: number; // 0 a 3
@@ -350,6 +350,8 @@ export const AppCooperado: React.FC = () => {
   // Lista sempre atual das batidas: evita que uma sincronização em andamento (closure antiga)
   // sobrescreva uma batida recém-registrada — causa de entradas duplicadas e do botão voltando a "Iniciar Jornada".
   const apontamentosRef = useRef<ApontamentoRegistro[]>([]);
+  // Escalas de ontem a amanhã: decidem se a jornada de ontem (plantão noturno) continua hoje
+  const escalasRef = useRef<EscalaPrevistaApp[] | null>(null);
   const setApontamentosHoje = (lista: ApontamentoRegistro[]) => {
     apontamentosRef.current = lista;
     setApontamentosHojeEstado(lista);
@@ -521,7 +523,7 @@ export const AppCooperado: React.FC = () => {
         const assinaturasRemotas = new Set(mapeadosRemotos.map(r => `${r.tipoEvento}_${r.timestampDispositivo.slice(0, 16)}`));
         const pendentesReais = naoSincronizados.filter(l => !assinaturasRemotas.has(`${l.tipoEvento}_${l.timestampDispositivo.slice(0, 16)}`));
 
-        const listaFinal = batidasDoPlantao([...mapeadosRemotos, ...pendentesReais], hoje);
+        const listaFinal = batidasDoPlantao([...mapeadosRemotos, ...pendentesReais], hoje, escalasRef.current);
 
         setApontamentosHoje(listaFinal);
         localStorage.setItem(chave, JSON.stringify(listaFinal));
@@ -554,6 +556,7 @@ export const AppCooperado: React.FC = () => {
         offline = true;
         setDadosOfflineDesde(cache.salvoEm);
       }
+      escalasRef.current = res.escalasPrevistas ?? [];
       setDados(res);
 
       if (res.alocacaoAtual) {
@@ -778,7 +781,7 @@ export const AppCooperado: React.FC = () => {
     }
     const unicas = new Map<string, ApontamentoRegistro>();
     for (const b of todas) unicas.set(b.localId || `${b.tipoEvento}_${b.timestampDispositivo}`, b);
-    return batidasDoPlantao([...unicas.values()], hoje);
+    return batidasDoPlantao([...unicas.values()], hoje, escalasRef.current);
   };
 
   const carregarApontamentosLocais = (candId: number) => {
