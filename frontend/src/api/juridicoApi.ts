@@ -51,7 +51,7 @@ export interface Ocorrencia {
 }
 
 export interface Andamento { id: number; data: string; descricao: string; usuario_nome: string | null; criado_em: string }
-export interface DocumentoJuridico { id: number; descricao: string | null; nome_arquivo: string; tamanho: number; enviado_por_nome: string | null; criado_em: string }
+export interface DocumentoJuridico { id: number; descricao: string | null; nome_arquivo: string; mime?: string; tamanho: number; enviado_por_nome: string | null; criado_em: string }
 
 export interface PainelJuridico {
   processos: { abertos: number; trabalhistas: number; valor_causa: number; valor_provisionado: number; risco_provavel: number };

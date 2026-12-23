@@ -40,9 +40,11 @@ import { buscarCandidatoPorId } from '../repositories/candidatosRepository.js';
 import { podeVerInterno } from '../utils/acessoInterno.js';
 import esocialRoutes from './esocial.js';
 import {
-  situacaoD4sign, listarAssinaturas, buscarAssinatura, solicitarAssinaturaFicha,
-  cancelarAssinatura, tentarNovamente, receberAviso,
+  situacaoD4sign, listarAssinaturas, buscarAssinatura, solicitarAssinaturaFicha, solicitarAssinaturaFolha,
+  solicitarAssinaturaContrato, cancelarAssinatura, tentarNovamente, receberAviso,
 } from '../repositories/assinaturasD4signRepository.js';
+import { obterTipo } from '../../../shared/src/auth.js';
+import { clientesDaSupervisao } from '../../../supervisao-service/src/repositories/escopoSupervisao.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Em produção serverless (Vercel) o filesystem é read-only — usa /tmp como fallback temporário
@@ -83,11 +85,18 @@ const ROTULO_TIPO_DOC = {
   comprovante_residencia: 'Comprovante de Residência', comprovante_bancario: 'Comprovante Bancário',
   cnh: 'CNH', certificado: 'Certificado/Diploma', contrato: 'Contrato', outro: 'Outro',
   ficha_adesao_assinada: 'Ficha de adesão assinada (D4Sign)',
+  folha_apontamento_assinada: 'Folha de apontamento assinada (D4Sign)',
 };
 
 // ── Assinatura eletrônica D4Sign (2026-12-23) ───────────────────────────────
-// Mesmas permissões da tela Suporte à Adesão (RA ou Benefícios). Cooperado interno: só quem pode vê-lo.
-const PERMISSOES_ASSINATURA = ['ra', 'beneficios'];
+// Cada documento usa as permissões da tela de onde é enviado:
+//  ficha de adesão → Suporte à Adesão (RA ou Benefícios; cooperado interno só para quem pode vê-lo)
+//  folha de apontamento → Supervisão → Relatórios (apontamentos ou cooperados; supervisor só a própria carteira)
+//  contrato → Jurídico → Contratos
+const PERMISSOES_FICHA = ['ra', 'beneficios'];
+const PERMISSOES_FOLHA = ['monitoramento.apontamentos', 'monitoramento.cooperados'];
+const PERMISSOES_CONTRATO = ['juridico.contratos'];
+const PERMISSOES_POR_DOCUMENTO = { ficha_adesao: PERMISSOES_FICHA, folha_apontamento: PERMISSOES_FOLHA, contrato: PERMISSOES_CONTRATO };
 
 async function cooperadoAcessivel(req, res, candidatoId) {
   const c = await buscarCandidatoPorId(candidatoId);
@@ -99,6 +108,23 @@ async function cooperadoAcessivel(req, res, candidatoId) {
   return c;
 }
 
+function escopoFolha(req, u) {
+  return clientesDaSupervisao(u.id, obterTipo(req));
+}
+
+/** Confere se o usuário pode mexer neste envio, pelas regras do documento. */
+async function envioAcessivel(req, res, id) {
+  const reg = await buscarAssinatura(id);
+  if (!reg) { res.status(404).json({ erro: 'Envio não encontrado.' }); return null; }
+  const u = verificar(req, res, PERMISSOES_POR_DOCUMENTO[reg.documento] || PERMISSOES_FICHA); if (!u) return null;
+  if (reg.documento === 'ficha_adesao' && !(await cooperadoAcessivel(req, res, reg.candidato_id))) return null;
+  if (reg.documento === 'folha_apontamento') {
+    const escopo = await escopoFolha(req, u);
+    if (escopo && !escopo.has(Number(reg.empresa_id))) { res.status(403).json({ erro: 'Este cliente não está na sua carteira.' }); return null; }
+  }
+  return { u, reg };
+}
+
 function responderErro(res, e, padrao) {
   const status = Number(e?.status) || 500;
   if (status >= 500) console.error(padrao, e);
@@ -106,56 +132,92 @@ function responderErro(res, e, padrao) {
 }
 
 router.get('/d4sign/situacao', (req, res) => {
-  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
+  const u = verificar(req, res, [...PERMISSOES_FICHA, ...PERMISSOES_FOLHA, ...PERMISSOES_CONTRATO]); if (!u) return;
   res.json(situacaoD4sign());
 });
 
+// Ficha de adesão
 router.get('/candidatos/:id/assinaturas', async (req, res) => {
-  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
+  const u = verificar(req, res, PERMISSOES_FICHA); if (!u) return;
   try {
     if (!(await cooperadoAcessivel(req, res, req.params.id))) return;
-    res.json(await listarAssinaturas(req.params.id));
+    res.json(await listarAssinaturas({ candidatoId: req.params.id, documento: 'ficha_adesao' }));
   } catch (e) { responderErro(res, e, 'Erro ao listar as assinaturas eletrônicas.'); }
 });
 
 router.post('/candidatos/:id/assinaturas/ficha-adesao', async (req, res) => {
-  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
+  const u = verificar(req, res, PERMISSOES_FICHA); if (!u) return;
   try {
     if (!(await cooperadoAcessivel(req, res, req.params.id))) return;
-    const reg = await solicitarAssinaturaFicha(req.params.id, req.body?.html, u);
-    res.status(201).json(reg);
+    res.status(201).json(await solicitarAssinaturaFicha(req.params.id, req.body?.html, u));
   } catch (e) { responderErro(res, e, 'Erro ao enviar a ficha para assinatura eletrônica.'); }
 });
 
-router.get('/assinaturas/:id/pdf-enviado', async (req, res) => {
-  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
+// Folha de apontamento (um envio por cooperado)
+router.get('/assinaturas/folhas', async (req, res) => {
+  const u = verificar(req, res, PERMISSOES_FOLHA); if (!u) return;
   try {
+    const { empresaId, inicio, fim } = req.query;
+    if (!Number(empresaId)) return res.status(400).json({ erro: 'Informe o cliente.' });
+    const escopo = await escopoFolha(req, u);
+    if (escopo && !escopo.has(Number(empresaId))) return res.status(403).json({ erro: 'Este cliente não está na sua carteira.' });
+    res.json(await listarAssinaturas({ documento: 'folha_apontamento', empresaId, inicio, fim }));
+  } catch (e) { responderErro(res, e, 'Erro ao listar as folhas enviadas para assinatura.'); }
+});
+
+router.post('/assinaturas/folha', async (req, res) => {
+  const u = verificar(req, res, PERMISSOES_FOLHA); if (!u) return;
+  try {
+    const b = req.body || {};
+    if (!(await cooperadoAcessivel(req, res, b.candidatoId))) return;
+    const reg = await solicitarAssinaturaFolha(
+      { candidatoId: Number(b.candidatoId), empresaId: Number(b.empresaId), inicio: b.inicio, fim: b.fim, html: b.html },
+      u, await escopoFolha(req, u)
+    );
+    res.status(201).json(reg);
+  } catch (e) { responderErro(res, e, 'Erro ao enviar a folha para assinatura eletrônica.'); }
+});
+
+// Contratos do Jurídico (anexo do contrato)
+router.get('/assinaturas/contratos', async (req, res) => {
+  const u = verificar(req, res, PERMISSOES_CONTRATO); if (!u) return;
+  try {
+    const ids = String(req.query.documentos || '').split(',').map(Number).filter((n) => n > 0).slice(0, 200);
+    res.json(await listarAssinaturas({ documento: 'contrato', referenciaIds: ids }));
+  } catch (e) { responderErro(res, e, 'Erro ao listar as assinaturas dos contratos.'); }
+});
+
+router.post('/assinaturas/contrato', async (req, res) => {
+  const u = verificar(req, res, PERMISSOES_CONTRATO); if (!u) return;
+  try {
+    const b = req.body || {};
+    res.status(201).json(await solicitarAssinaturaContrato(Number(b.documentoId), { emails: b.emails, incluirCooperativa: Boolean(b.incluirCooperativa) }, u));
+  } catch (e) { responderErro(res, e, 'Erro ao enviar o contrato para assinatura eletrônica.'); }
+});
+
+// Comuns aos três
+router.get('/assinaturas/:id/pdf-enviado', async (req, res) => {
+  try {
+    const ok = await envioAcessivel(req, res, req.params.id); if (!ok) return;
     const reg = await buscarAssinatura(req.params.id, { comPdf: true });
-    if (!reg || !reg.pdf_original) return res.status(404).json({ erro: 'PDF não encontrado.' });
-    if (!(await cooperadoAcessivel(req, res, reg.candidato_id))) return;
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${String(reg.nome_arquivo || 'ficha.pdf').replace(/[^\w.-]/g, '_')}"`);
+    if (!reg?.pdf_original) return res.status(404).json({ erro: 'Arquivo não encontrado.' });
+    res.setHeader('Content-Type', reg.mime || 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${String(reg.nome_arquivo || 'documento.pdf').replace(/[^\w.-]/g, '_')}"`);
     res.send(reg.pdf_original);
-  } catch (e) { responderErro(res, e, 'Erro ao abrir o PDF enviado.'); }
+  } catch (e) { responderErro(res, e, 'Erro ao abrir o arquivo enviado.'); }
 });
 
 router.post('/assinaturas/:id/cancelar', async (req, res) => {
-  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
   try {
-    const reg = await buscarAssinatura(req.params.id);
-    if (!reg) return res.status(404).json({ erro: 'Envio não encontrado.' });
-    if (!(await cooperadoAcessivel(req, res, reg.candidato_id))) return;
-    res.json(await cancelarAssinatura(req.params.id, req.body?.motivo, u));
+    const ok = await envioAcessivel(req, res, req.params.id); if (!ok) return;
+    res.json(await cancelarAssinatura(req.params.id, req.body?.motivo, ok.u));
   } catch (e) { responderErro(res, e, 'Erro ao cancelar a assinatura eletrônica.'); }
 });
 
 router.post('/assinaturas/:id/tentar-novamente', async (req, res) => {
-  const u = verificar(req, res, PERMISSOES_ASSINATURA); if (!u) return;
   try {
-    const reg = await buscarAssinatura(req.params.id);
-    if (!reg) return res.status(404).json({ erro: 'Envio não encontrado.' });
-    if (!(await cooperadoAcessivel(req, res, reg.candidato_id))) return;
-    res.json(await tentarNovamente(req.params.id, u));
+    const ok = await envioAcessivel(req, res, req.params.id); if (!ok) return;
+    res.json(await tentarNovamente(req.params.id, ok.u));
   } catch (e) { responderErro(res, e, 'Erro ao tentar o envio de novo.'); }
 });
 

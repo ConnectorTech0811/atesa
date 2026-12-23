@@ -17,6 +17,7 @@ const ROTULOS_DOCS: Record<string, string> = {
   declaracao_adesao: 'Declaração Manuscrita de Livre Adesão (Pág. 1)',
   outros: 'Outro Documento Comprobatório',
   ficha_adesao_assinada: 'Ficha de Adesão Assinada (D4Sign)',
+  folha_apontamento_assinada: 'Folha de Apontamento Assinada (D4Sign)',
 };
 
 // Converte URL de imagem para Base64 Data URL

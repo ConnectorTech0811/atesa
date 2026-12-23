@@ -50,7 +50,7 @@ export async function executarEtapa(registro, cfg, deps = {}) {
   const uuid = registro.d4sign_uuid;
   switch (registro.etapa) {
     case 'enviar_pdf': {
-      const novo = await api.enviarPdf(cfg, { nomeArquivo: registro.nome_arquivo || 'documento.pdf', pdf: registro.pdf_original }, opts);
+      const novo = await api.enviarPdf(cfg, { nomeArquivo: registro.nome_arquivo || 'documento.pdf', pdf: registro.pdf_original, mime: registro.mime || 'application/pdf' }, opts);
       // A D4Sign processa o arquivo em segundo plano: espera antes de cadastrar os signatários
       return { etapa: 'signatarios', d4sign_uuid: novo, esperarSeg: 30 };
     }

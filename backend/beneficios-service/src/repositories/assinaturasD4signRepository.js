@@ -1,16 +1,24 @@
 // ============================================================
-// Assinatura eletrônica da ficha de adesão pela D4Sign (2026-12-23).
+// Assinatura eletrônica pela D4Sign (2026-12-23).
 //
-// O usuário pede o envio na tela Suporte à Adesão; o navegador monta a ficha (o
-// mesmo HTML da impressão), o servidor gera o PDF e grava na fila. A fila manda à
-// D4Sign uma etapa por vez, respeitando o limite de chamadas por hora. Quando todos
-// assinam, a D4Sign avisa (webhook) e o PDF assinado entra nos documentos do
-// cooperado ("Ficha de adesão assinada (D4Sign)").
+// Documentos (confirmado pelo usuário em 23/12: ficha, folha de apontamento e contratos do Jurídico):
+//  • ficha_adesao       — Suporte à Adesão. Assinam o cooperado e quem assina pela cooperativa
+//                         (D4SIGN_SIGNATARIOS_EMPRESA). PDF assinado → documentos do cooperado.
+//  • folha_apontamento  — Supervisão → Relatórios → Folha de Apontamentos. Um envio por cooperado.
+//                         Assinam o cooperado e o supervisor do cliente (Carteira de Supervisores),
+//                         como nos campos da folha impressa. PDF assinado → documentos do cooperado.
+//  • contrato           — Jurídico → Contratos: um anexo do contrato. Assinam os e-mails informados
+//                         pelo usuário (e, se marcado, quem assina pela cooperativa). PDF assinado →
+//                         novo anexo do contrato.
 //
-// A CONFIRMAR com a ATESA: quem assina pela cooperativa (D4SIGN_SIGNATARIOS_EMPRESA),
-// se o cooperado assina só pelo e-mail (hoje) ou com SMS/WhatsApp, e se outros
-// documentos (folha de apontamento, contratos) também vão para assinatura.
+// Ficha e folha: o navegador monta o mesmo HTML da impressão e o servidor gera o PDF (Chromium).
+// A fila manda à D4Sign uma etapa por vez, respeitando o limite de chamadas por hora. Quando todos
+// assinam, a D4Sign avisa (webhook) e o PDF assinado é salvo.
+//
+// A CONFIRMAR com a ATESA: quem assina pela cooperativa e se o cooperado confirma por SMS/WhatsApp.
+// O histórico (ra_auditoria.acao) só aceita criacao/edicao/...: mudanças de etapa entram como 'edicao'.
 // ============================================================
+import crypto from 'node:crypto';
 import { pool } from '../config/database.js';
 import { configD4sign, segredoConfere, hmacConfere, ErroD4sign } from '../../../shared/src/d4sign.js';
 import { htmlParaPdf } from '../../../shared/src/pdfDeHtml.js';
@@ -19,13 +27,37 @@ import {
 } from '../../../shared/src/d4signFluxo.js';
 import { inserirDocumento, registrarAuditoria, criarAlerta } from './beneficiosRepository.js';
 
-// O histórico (ra_auditoria.acao) só aceita criacao/edicao/...: as mudanças de etapa entram como 'edicao',
-// com a etapa anterior e a nova em valor_anterior/valor_novo.
 export const TIPO_DOC_FICHA_ASSINADA = 'ficha_adesao_assinada';
+export const TIPO_DOC_FOLHA_ASSINADA = 'folha_apontamento_assinada';
+export const DOCUMENTOS = ['ficha_adesao', 'folha_apontamento', 'contrato'];
+const NOME_DOCUMENTO = { ficha_adesao: 'Ficha de adesão', folha_apontamento: 'Folha de apontamento', contrato: 'Contrato' };
 const EMAIL_VALIDO = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const DATA_ISO = /^\d{4}-\d{2}-\d{2}$/;
+// Formatos que a D4Sign aceita no upload
+const MIMES_D4SIGN = {
+  'application/pdf': 'pdf',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+};
+const MAX_SIGNATARIOS = 10;
 
 function erro(status, mensagem) {
   return Object.assign(new Error(mensagem), { status });
+}
+
+function marca() {
+  return process.env.MARCA_NOME || 'ATESA';
+}
+
+function nomeArquivoSeguro(texto, max = 80) {
+  return String(texto || 'documento').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, max) || 'documento';
+}
+
+function dataBR(iso) {
+  return DATA_ISO.test(String(iso)) ? String(iso).split('-').reverse().join('/') : String(iso || '');
 }
 
 let estruturaPronta = null;
@@ -34,12 +66,18 @@ export function garantirEstruturaAssinaturas() {
     estruturaPronta = (async () => {
       await pool.query(`CREATE TABLE IF NOT EXISTS assinaturas_eletronicas (
         id INT AUTO_INCREMENT PRIMARY KEY,
-        candidato_id INT NOT NULL,
+        candidato_id INT NULL,
         documento VARCHAR(40) NOT NULL,
+        titulo VARCHAR(255) NULL,
+        empresa_id INT NULL,
+        periodo_inicio DATE NULL,
+        periodo_fim DATE NULL,
+        referencia_id INT NULL,
         etapa VARCHAR(30) NOT NULL,
         d4sign_uuid VARCHAR(80) NULL,
         situacao VARCHAR(255) NULL,
         nome_arquivo VARCHAR(200) NULL,
+        mime VARCHAR(120) NULL,
         mensagem VARCHAR(500) NULL,
         pdf_original LONGBLOB NULL,
         signatarios_json TEXT NULL,
@@ -61,8 +99,23 @@ export function garantirEstruturaAssinaturas() {
         motivo_cancelamento VARCHAR(500) NULL,
         UNIQUE KEY uk_d4sign_uuid (d4sign_uuid),
         KEY idx_candidato (candidato_id),
+        KEY idx_referencia (documento, referencia_id),
+        KEY idx_folha (documento, empresa_id, periodo_inicio),
         KEY idx_fila (etapa, proxima_tentativa_em)
       )`);
+      // Tabela criada pela primeira versão (só ficha de adesão): acrescenta o que falta
+      const extras = [
+        'MODIFY COLUMN candidato_id INT NULL',
+        'ADD COLUMN titulo VARCHAR(255) NULL',
+        'ADD COLUMN empresa_id INT NULL',
+        'ADD COLUMN periodo_inicio DATE NULL',
+        'ADD COLUMN periodo_fim DATE NULL',
+        'ADD COLUMN referencia_id INT NULL',
+        'ADD COLUMN mime VARCHAR(120) NULL',
+      ];
+      for (const alt of extras) {
+        try { await pool.query(`ALTER TABLE assinaturas_eletronicas ${alt}`); } catch { /* já existe */ }
+      }
       await pool.query(`CREATE TABLE IF NOT EXISTS d4sign_chamadas (
         id INT AUTO_INCREMENT PRIMARY KEY,
         feita_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -74,9 +127,9 @@ export function garantirEstruturaAssinaturas() {
   return estruturaPronta;
 }
 
-const COLUNAS_LISTA = `id, candidato_id, documento, etapa, d4sign_uuid, situacao, nome_arquivo, signatarios_json, assinados_json,
-  tentativas, ultimo_erro, proxima_tentativa_em, documento_assinado_id, criado_por_nome, criado_em, enviado_em,
-  concluido_em, cancelado_em, cancelado_por_nome, motivo_cancelamento`;
+const COLUNAS_LISTA = `id, candidato_id, documento, titulo, empresa_id, periodo_inicio, periodo_fim, referencia_id, etapa,
+  d4sign_uuid, situacao, nome_arquivo, mime, signatarios_json, assinados_json, tentativas, ultimo_erro, proxima_tentativa_em,
+  documento_assinado_id, criado_por_nome, criado_em, enviado_em, concluido_em, cancelado_em, cancelado_por_nome, motivo_cancelamento`;
 
 function formatar(r) {
   const parse = (s) => { try { return JSON.parse(s || '[]'); } catch { return []; } };
@@ -101,11 +154,25 @@ export function situacaoD4sign() {
   };
 }
 
-export async function listarAssinaturas(candidatoId) {
+/** Lista envios. Filtros: candidatoId; documento + empresaId + inicio/fim (folhas); documento + referenciaIds (contratos). */
+export async function listarAssinaturas({ candidatoId, documento, empresaId, inicio, fim, referenciaIds } = {}) {
   await garantirEstruturaAssinaturas();
+  const where = [];
+  const params = [];
+  if (candidatoId) { where.push('candidato_id = ?'); params.push(Number(candidatoId)); }
+  if (documento) { where.push('documento = ?'); params.push(documento); }
+  if (empresaId) { where.push('empresa_id = ?'); params.push(Number(empresaId)); }
+  if (DATA_ISO.test(String(inicio || ''))) { where.push('periodo_inicio = ?'); params.push(inicio); }
+  if (DATA_ISO.test(String(fim || ''))) { where.push('periodo_fim = ?'); params.push(fim); }
+  if (Array.isArray(referenciaIds)) {
+    const ids = referenciaIds.map(Number).filter((n) => n > 0);
+    if (!ids.length) return [];
+    where.push('referencia_id IN (?)'); params.push(ids);
+  }
+  if (!where.length) throw erro(400, 'Informe o filtro da consulta.');
   const [rows] = await pool.query(
-    `SELECT ${COLUNAS_LISTA} FROM assinaturas_eletronicas WHERE candidato_id = ? ORDER BY id DESC LIMIT 20`,
-    [candidatoId]
+    `SELECT ${COLUNAS_LISTA} FROM assinaturas_eletronicas WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 500`,
+    params
   );
   return rows.map(formatar);
 }
@@ -119,56 +186,201 @@ export async function buscarAssinatura(id, { comPdf = false } = {}) {
   return rows[0] || null;
 }
 
-/** Pede a assinatura da ficha de adesão. `html` = a ficha montada pelo navegador. */
-export async function solicitarAssinaturaFicha(candidatoId, html, usuario) {
+// ── Histórico ────────────────────────────────────────────────────────────────
+
+/** Ficha/folha: histórico do cooperado (ra_auditoria). Contrato: auditoria do Jurídico. */
+async function auditarEnvio(reg, { anterior, novo, observacao, usuario }) {
+  if (reg.documento === 'contrato') {
+    try {
+      await pool.query(
+        `INSERT INTO juridico_auditoria (entidade, entidade_id, acao, detalhe, usuario_id, usuario_nome, usuario_perfil, ip)
+         VALUES ('contrato', ?, 'assinatura_eletronica', ?, ?, ?, NULL, NULL)`,
+        [reg.referencia_contrato_id ?? null, String(observacao).slice(0, 4000), usuario?.id ?? null, usuario?.nome ?? 'D4Sign']
+      );
+    } catch (e) { console.error('[d4sign] auditoria do Jurídico:', e?.message || e); }
+    return;
+  }
+  if (!reg.candidato_id) return;
+  await registrarAuditoria({
+    candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: reg.documento,
+    acao: anterior ? 'edicao' : 'criacao', valorAnterior: anterior || null, valorNovo: novo,
+    observacao, usuarioId: usuario?.id, usuarioNome: usuario?.nome || 'D4Sign',
+  });
+}
+
+async function alertarCooperado(reg, mensagem) {
+  if (reg.candidato_id && reg.documento !== 'contrato') await criarAlerta(reg.candidato_id, 'assinatura_eletronica', mensagem);
+}
+
+/** O contrato de um anexo do Jurídico (para a auditoria e para anexar o PDF assinado). */
+async function contratoDoAnexo(documentoJuridicoId) {
+  const [[d]] = await pool.query(
+    "SELECT entidade_id FROM juridico_documentos WHERE id = ? AND entidade = 'contrato'",
+    [documentoJuridicoId]
+  );
+  return d?.entidade_id ?? null;
+}
+
+async function comContrato(reg) {
+  if (reg.documento !== 'contrato' || reg.referencia_contrato_id !== undefined) return reg;
+  return { ...reg, referencia_contrato_id: await contratoDoAnexo(reg.referencia_id) };
+}
+
+// ── Criação dos envios ───────────────────────────────────────────────────────
+
+function exigirAtiva() {
   const cfg = configD4sign();
   if (!cfg.ativo) throw erro(409, 'A assinatura eletrônica (D4Sign) ainda não está configurada nesta cooperativa.');
-  if (!html || typeof html !== 'string' || html.length < 500) throw erro(400, 'A ficha de adesão não foi enviada.');
-  if (html.length > 45 * 1024 * 1024) throw erro(413, 'A ficha ficou grande demais para envio (anexos muito pesados).');
-  await garantirEstruturaAssinaturas();
+  return cfg;
+}
 
+function exigirHtml(html, nome) {
+  if (!html || typeof html !== 'string' || html.length < 300) throw erro(400, `${nome} não foi enviada.`);
+  if (html.length > 45 * 1024 * 1024) throw erro(413, `${nome} ficou grande demais para envio (anexos muito pesados).`);
+}
+
+async function criarEnvio(dados, usuario) {
+  const [r] = await pool.query(
+    `INSERT INTO assinaturas_eletronicas
+      (candidato_id, documento, titulo, empresa_id, periodo_inicio, periodo_fim, referencia_id, etapa, nome_arquivo, mime,
+       mensagem, pdf_original, signatarios_json, assinados_json, criado_por_id, criado_por_nome, proxima_tentativa_em)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'enviar_pdf', ?, ?, ?, ?, ?, '[]', ?, ?, NOW())`,
+    [
+      dados.candidatoId ?? null, dados.documento, String(dados.titulo || '').slice(0, 255) || null,
+      dados.empresaId ?? null, dados.periodoInicio ?? null, dados.periodoFim ?? null, dados.referenciaId ?? null,
+      dados.nomeArquivo, dados.mime || 'application/pdf', String(dados.mensagem || '').slice(0, 500), dados.arquivo,
+      JSON.stringify(dados.signatarios), usuario?.id || null, usuario?.nome || null,
+    ]
+  );
+  const reg = await comContrato({ id: r.insertId, candidato_id: dados.candidatoId ?? null, documento: dados.documento, referencia_id: dados.referenciaId ?? null });
+  await auditarEnvio(reg, {
+    novo: 'enviar_pdf', usuario,
+    observacao: `${NOME_DOCUMENTO[dados.documento]} enviada para assinatura eletrônica (D4Sign, ${configD4sign().ambiente}): ${dados.titulo}. Assinam: ${dados.signatarios.join(', ')}.`,
+  });
+  dispararFila();
+  return formatar(await buscarAssinatura(r.insertId));
+}
+
+async function emailDoCooperado(candidatoId) {
   const [[cand]] = await pool.query('SELECT id, nome, email FROM ra_candidatos WHERE id = ?', [candidatoId]);
   if (!cand) throw erro(404, 'Cooperado não encontrado.');
   const email = String(cand.email || '').trim().toLowerCase();
-  if (!EMAIL_VALIDO.test(email)) throw erro(409, 'O cooperado não tem e-mail válido no cadastro. Corrija o e-mail antes de enviar para assinatura.');
+  if (!EMAIL_VALIDO.test(email)) throw erro(409, `${cand.nome}: sem e-mail válido no cadastro. Corrija o e-mail antes de enviar para assinatura.`);
+  return { ...cand, email };
+}
 
+async function exigirSemEnvioAtivo(sql, params, mensagem) {
+  const [[ativa]] = await pool.query(
+    `SELECT id FROM assinaturas_eletronicas WHERE ${sql} AND etapa NOT IN ('concluido', 'cancelado', 'erro') LIMIT 1`,
+    params
+  );
+  if (ativa) throw erro(409, mensagem);
+}
+
+/** Ficha de adesão. `html` = a ficha montada pelo navegador. */
+export async function solicitarAssinaturaFicha(candidatoId, html, usuario) {
+  const cfg = exigirAtiva();
+  exigirHtml(html, 'A ficha de adesão');
+  await garantirEstruturaAssinaturas();
+  const cand = await emailDoCooperado(candidatoId);
   const [[prop]] = await pool.query('SELECT status_adesao FROM ra_proposta_adesao WHERE candidato_id = ?', [candidatoId]);
   if (!prop || !['adesao_preenchida', 'homologado_100'].includes(prop.status_adesao)) {
     throw erro(409, 'A ficha de adesão só pode ir para assinatura depois que o cooperado concluir o preenchimento.');
   }
-
-  const [[ativa]] = await pool.query(
-    `SELECT id FROM assinaturas_eletronicas WHERE candidato_id = ? AND documento = 'ficha_adesao'
-      AND etapa NOT IN ('concluido', 'cancelado', 'erro') LIMIT 1`,
-    [candidatoId]
-  );
-  if (ativa) throw erro(409, 'Já existe uma ficha deste cooperado em andamento na D4Sign. Cancele a anterior para enviar de novo.');
-
+  await exigirSemEnvioAtivo("candidato_id = ? AND documento = 'ficha_adesao'", [candidatoId],
+    'Já existe uma ficha deste cooperado em andamento na D4Sign. Cancele a anterior para enviar de novo.');
   const pdf = await htmlParaPdf(html);
-  const signatarios = [...new Set([email, ...cfg.signatariosEmpresa])];
-  const nomeLimpo = String(cand.nome || 'cooperado').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 80);
-  const marca = process.env.MARCA_NOME || 'ATESA';
-  const [r] = await pool.query(
-    `INSERT INTO assinaturas_eletronicas
-      (candidato_id, documento, etapa, nome_arquivo, mensagem, pdf_original, signatarios_json, assinados_json, criado_por_id, criado_por_nome, proxima_tentativa_em)
-     VALUES (?, 'ficha_adesao', 'enviar_pdf', ?, ?, ?, ?, '[]', ?, ?, NOW())`,
-    [
-      candidatoId,
-      `Ficha_de_adesao_${nomeLimpo}.pdf`,
-      `${marca}: ficha de adesão de ${cand.nome} para assinatura eletrônica.`,
-      pdf,
-      JSON.stringify(signatarios),
-      usuario?.id || null,
-      usuario?.nome || null,
-    ]
-  );
-  await registrarAuditoria({
-    candidatoId, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'criacao', valorNovo: 'enviar_pdf',
-    observacao: `Ficha de adesão enviada para assinatura eletrônica (D4Sign, ${cfg.ambiente}). Assinam: ${signatarios.join(', ')}.`,
-    usuarioId: usuario?.id, usuarioNome: usuario?.nome,
+  return criarEnvio({
+    candidatoId: Number(candidatoId), documento: 'ficha_adesao', titulo: `Ficha de adesão — ${cand.nome}`,
+    nomeArquivo: `Ficha_de_adesao_${nomeArquivoSeguro(cand.nome)}.pdf`,
+    mensagem: `${marca()}: ficha de adesão de ${cand.nome} para assinatura eletrônica.`,
+    arquivo: pdf, signatarios: [...new Set([cand.email, ...cfg.signatariosEmpresa])],
+  }, usuario);
+}
+
+/**
+ * Folha de apontamento de um cooperado em um cliente e período. Assinam o cooperado e o supervisor
+ * do cliente (Carteira de Supervisores). `escopo`: Set de clientes permitidos ou null (todos).
+ */
+export async function solicitarAssinaturaFolha({ candidatoId, empresaId, inicio, fim, html }, usuario, escopo = null) {
+  exigirAtiva();
+  exigirHtml(html, 'A folha de apontamento');
+  if (!DATA_ISO.test(String(inicio || '')) || !DATA_ISO.test(String(fim || '')) || fim < inicio) throw erro(400, 'Período inválido.');
+  if (escopo && !escopo.has(Number(empresaId))) throw erro(403, 'Este cliente não está na sua carteira.');
+  await garantirEstruturaAssinaturas();
+  const [[emp]] = await pool.query(
+    `SELECT e.id, e.nome_empresa, u.nome AS supervisor_nome, u.email AS supervisor_email
+       FROM empresas e LEFT JOIN usuarios u ON u.id = e.supervisor_id WHERE e.id = ?`,
+    [empresaId]
+  ).catch(async (e) => {
+    if (!/supervisor_id/.test(e?.message || '')) throw e;
+    return pool.query('SELECT id, nome_empresa, NULL AS supervisor_nome, NULL AS supervisor_email FROM empresas WHERE id = ?', [empresaId]);
   });
-  dispararFila();
-  return formatar((await buscarAssinatura(r.insertId)));
+  if (!emp) throw erro(404, 'Cliente não encontrado.');
+  const supEmail = String(emp.supervisor_email || '').trim().toLowerCase();
+  if (!EMAIL_VALIDO.test(supEmail)) {
+    throw erro(409, `O cliente ${emp.nome_empresa} não tem supervisor com e-mail na Carteira de Supervisores (definido no Parâmetro). A folha precisa da assinatura do supervisor.`);
+  }
+  const cand = await emailDoCooperado(candidatoId);
+  const [[aloc]] = await pool.query(
+    'SELECT id FROM ra_alocacoes WHERE candidato_id = ? AND empresa_id = ? LIMIT 1',
+    [candidatoId, empresaId]
+  );
+  if (!aloc) throw erro(409, `${cand.nome} não tem alocação neste cliente.`);
+  await exigirSemEnvioAtivo(
+    "documento = 'folha_apontamento' AND candidato_id = ? AND empresa_id = ? AND periodo_inicio = ? AND periodo_fim = ?",
+    [candidatoId, empresaId, inicio, fim],
+    `${cand.nome}: já existe uma folha deste período em andamento na D4Sign.`
+  );
+  const pdf = await htmlParaPdf(html);
+  const periodo = `${dataBR(inicio)} a ${dataBR(fim)}`;
+  return criarEnvio({
+    candidatoId: Number(candidatoId), documento: 'folha_apontamento', empresaId: Number(empresaId),
+    periodoInicio: inicio, periodoFim: fim,
+    titulo: `Folha de apontamento — ${cand.nome} — ${emp.nome_empresa} — ${periodo}`,
+    nomeArquivo: `Folha_${nomeArquivoSeguro(cand.nome, 50)}_${inicio}_a_${fim}.pdf`,
+    mensagem: `${marca()}: folha de apontamento de ${cand.nome} (${emp.nome_empresa}, ${periodo}) para assinatura eletrônica.`,
+    arquivo: pdf, signatarios: [...new Set([cand.email, supEmail])],
+  }, usuario);
+}
+
+/**
+ * Contrato do Jurídico: manda um anexo do contrato. `emails`: quem assina (cliente, testemunhas...);
+ * `incluirCooperativa`: acrescenta quem assina pela cooperativa (D4SIGN_SIGNATARIOS_EMPRESA).
+ */
+export async function solicitarAssinaturaContrato(documentoJuridicoId, { emails, incluirCooperativa } = {}, usuario) {
+  const cfg = exigirAtiva();
+  await garantirEstruturaAssinaturas();
+  const [[doc]] = await pool.query(
+    `SELECT d.id, d.entidade, d.entidade_id, d.nome_arquivo, d.mime, d.conteudo, c.numero, c.objeto, e.nome_empresa
+       FROM juridico_documentos d
+       JOIN juridico_contratos c ON c.id = d.entidade_id
+       LEFT JOIN empresas e ON e.id = c.empresa_id
+      WHERE d.id = ? AND d.entidade = 'contrato'`,
+    [documentoJuridicoId]
+  );
+  if (!doc) throw erro(404, 'Anexo de contrato não encontrado.');
+  const ext = MIMES_D4SIGN[doc.mime];
+  if (!ext) throw erro(409, 'A D4Sign aceita PDF, Word (DOC/DOCX) ou imagem (JPG/PNG). Anexe o contrato em um desses formatos.');
+  const lista = (Array.isArray(emails) ? emails : String(emails || '').split(/[,;\s]+/))
+    .map((e) => String(e).trim().toLowerCase()).filter(Boolean);
+  const invalidos = lista.filter((e) => !EMAIL_VALIDO.test(e));
+  if (invalidos.length) throw erro(400, `E-mail inválido: ${invalidos.join(', ')}.`);
+  const signatarios = [...new Set([...lista, ...(incluirCooperativa ? cfg.signatariosEmpresa : [])])];
+  if (!signatarios.length) throw erro(400, 'Informe ao menos um e-mail de quem assina.');
+  if (incluirCooperativa && !cfg.signatariosEmpresa.length) throw erro(409, 'Ainda não há quem assine pela cooperativa configurado na D4Sign.');
+  if (signatarios.length > MAX_SIGNATARIOS) throw erro(400, `No máximo ${MAX_SIGNATARIOS} signatários por documento.`);
+  await exigirSemEnvioAtivo("documento = 'contrato' AND referencia_id = ?", [doc.id],
+    'Este anexo já está em andamento na D4Sign. Cancele o envio anterior para mandar de novo.');
+  const contrato = `${doc.numero ? `nº ${doc.numero} — ` : ''}${doc.objeto}${doc.nome_empresa ? ` (${doc.nome_empresa})` : ''}`;
+  return criarEnvio({
+    documento: 'contrato', referenciaId: doc.id,
+    titulo: `Contrato ${contrato} — ${doc.nome_arquivo}`,
+    nomeArquivo: String(doc.nome_arquivo || `contrato.${ext}`).slice(0, 200),
+    mime: doc.mime,
+    mensagem: `${marca()}: contrato ${contrato} para assinatura eletrônica.`,
+    arquivo: doc.conteudo, signatarios,
+  }, usuario);
 }
 
 export async function cancelarAssinatura(id, motivo, usuario) {
@@ -185,11 +397,7 @@ export async function cancelarAssinatura(id, motivo, usuario) {
      WHERE id = ?`,
     [etapa, texto.slice(0, 500), usuario?.nome || null, etapa, id]
   );
-  await registrarAuditoria({
-    candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'edicao',
-    valorAnterior: reg.etapa, valorNovo: etapa, observacao: `Assinatura eletrônica cancelada: ${texto}`,
-    usuarioId: usuario?.id, usuarioNome: usuario?.nome,
-  });
+  await auditarEnvio(await comContrato(reg), { anterior: reg.etapa, novo: etapa, observacao: `Assinatura eletrônica cancelada (${reg.titulo || reg.documento}): ${texto}`, usuario });
   dispararFila();
   return formatar(await buscarAssinatura(id));
 }
@@ -205,10 +413,7 @@ export async function tentarNovamente(id, usuario) {
     'UPDATE assinaturas_eletronicas SET etapa = ?, tentativas = 0, proxima_tentativa_em = NOW() WHERE id = ?',
     [etapa, id]
   );
-  await registrarAuditoria({
-    candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'edicao',
-    valorAnterior: 'erro', valorNovo: etapa, observacao: 'Nova tentativa de envio à D4Sign.', usuarioId: usuario?.id, usuarioNome: usuario?.nome,
-  });
+  await auditarEnvio(await comContrato(reg), { anterior: 'erro', novo: etapa, observacao: `Nova tentativa de envio à D4Sign (${reg.titulo || reg.documento}).`, usuario });
   dispararFila();
   return formatar(await buscarAssinatura(id));
 }
@@ -223,7 +428,7 @@ export async function receberAviso(segredo, corpo, cabecalhos = {}) {
   if (!hmacConfere(cfg, uuid, cabecalhos['content-hmac'])) throw erro(401, 'Assinatura do aviso não confere.');
   await garantirEstruturaAssinaturas();
   const [[reg]] = await pool.query(
-    'SELECT id, candidato_id, etapa, assinados_json FROM assinaturas_eletronicas WHERE d4sign_uuid = ?',
+    'SELECT id, candidato_id, documento, titulo, etapa, assinados_json FROM assinaturas_eletronicas WHERE d4sign_uuid = ?',
     [uuid]
   );
   if (!reg) return { ignorado: true };
@@ -237,7 +442,7 @@ export async function receberAviso(segredo, corpo, cabecalhos = {}) {
   }
   if (mud.ultimo_erro) {
     await pool.query('UPDATE assinaturas_eletronicas SET ultimo_erro = ? WHERE id = ?', [mud.ultimo_erro, reg.id]);
-    await criarAlerta(reg.candidato_id, 'assinatura_eletronica', `⚠️ ${mud.ultimo_erro}`);
+    await alertarCooperado(reg, `⚠️ ${NOME_DOCUMENTO[reg.documento] || 'Documento'}: ${mud.ultimo_erro}`);
   }
   if (mud.etapa) {
     await pool.query(
@@ -282,6 +487,37 @@ async function proximoDaFila(usadas, limite) {
   return espera[0] ? { ...espera[0], etapa: 'consultar', _consulta: true } : null;
 }
 
+/** Guarda o PDF assinado no lugar certo e devolve o id do documento criado. */
+async function salvarAssinado(reg, arquivo) {
+  const nomeAssinado = String(reg.nome_arquivo || 'documento.pdf').replace(/\.[a-z0-9]+$/i, '') + '_assinado.pdf';
+  if (reg.documento === 'contrato') {
+    if (!reg.referencia_contrato_id) throw new ErroD4sign('O contrato do anexo não foi encontrado (anexo excluído?).');
+    const sha256 = crypto.createHash('sha256').update(arquivo).digest('hex');
+    const [[dup]] = await pool.query(
+      "SELECT id FROM juridico_documentos WHERE entidade = 'contrato' AND entidade_id = ? AND sha256 = ?",
+      [reg.referencia_contrato_id, sha256]
+    );
+    if (dup) return dup.id;
+    const [r] = await pool.query(
+      `INSERT INTO juridico_documentos (entidade, entidade_id, descricao, nome_arquivo, mime, tamanho, sha256, conteudo, enviado_por_id, enviado_por_nome)
+       VALUES ('contrato', ?, ?, ?, 'application/pdf', ?, ?, ?, NULL, 'D4Sign (assinatura eletrônica)')`,
+      [reg.referencia_contrato_id, 'Assinado eletronicamente (D4Sign)', nomeAssinado.slice(0, 200), arquivo.length, sha256, arquivo]
+    );
+    return r.insertId;
+  }
+  const { docId } = await inserirDocumento({
+    candidatoId: reg.candidato_id,
+    tipo: reg.documento === 'folha_apontamento' ? TIPO_DOC_FOLHA_ASSINADA : TIPO_DOC_FICHA_ASSINADA,
+    nomeOriginal: nomeAssinado,
+    nomeArquivo: `${Date.now()}_d4sign_${reg.id}.pdf`,
+    mimeType: 'application/pdf',
+    tamanhoBytes: arquivo.length,
+    conteudoBlob: arquivo,
+    enviadoPorNome: 'D4Sign (assinatura eletrônica)',
+  });
+  return docId;
+}
+
 async function gravarResultado(reg, res) {
   const sets = ['etapa = ?', 'tentativas = 0', 'ultimo_erro = NULL'];
   const vals = [res.etapa];
@@ -294,31 +530,17 @@ async function gravarResultado(reg, res) {
   if (res.etapa === 'aguardando' && reg.etapa === 'enviar_assinatura') sets.push('enviado_em = NOW()');
   if (res.etapa === 'cancelado') sets.push('cancelado_em = COALESCE(cancelado_em, NOW())');
 
+  const nome = NOME_DOCUMENTO[reg.documento] || 'Documento';
   if (res.documentoAssinado) {
-    const { docId } = await inserirDocumento({
-      candidatoId: reg.candidato_id,
-      tipo: TIPO_DOC_FICHA_ASSINADA,
-      nomeOriginal: String(reg.nome_arquivo || 'Ficha_de_adesao.pdf').replace(/\.pdf$/i, '_assinada.pdf'),
-      nomeArquivo: `${Date.now()}_d4sign_${reg.id}.pdf`,
-      mimeType: 'application/pdf',
-      tamanhoBytes: res.documentoAssinado.length,
-      conteudoBlob: res.documentoAssinado,
-      enviadoPorNome: 'D4Sign (assinatura eletrônica)',
-    });
+    const docId = await salvarAssinado(reg, res.documentoAssinado);
     sets.push('documento_assinado_id = ?', 'concluido_em = NOW()');
     vals.push(docId);
-    await registrarAuditoria({
-      candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'edicao',
-      valorAnterior: reg.etapa, valorNovo: 'concluido', observacao: 'Ficha de adesão assinada por todos na D4Sign; PDF assinado salvo nos documentos.',
-      usuarioNome: 'D4Sign',
-    });
-    await criarAlerta(reg.candidato_id, 'assinatura_eletronica', '✅ Ficha de adesão assinada eletronicamente (D4Sign). O PDF assinado está nos documentos do cooperado.');
+    const onde = reg.documento === 'contrato' ? 'nos anexos do contrato' : 'nos documentos do cooperado';
+    await auditarEnvio(reg, { anterior: reg.etapa, novo: 'concluido', observacao: `${nome} assinada por todos na D4Sign (${reg.titulo || ''}); PDF assinado salvo ${onde}.` });
+    await alertarCooperado(reg, `✅ ${nome} assinada eletronicamente (D4Sign). O PDF assinado está nos documentos do cooperado.`);
   }
   if (res.etapa === 'cancelado') {
-    await registrarAuditoria({
-      candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'edicao',
-      valorAnterior: reg.etapa, valorNovo: 'cancelado', observacao: res.situacao || reg.motivo_cancelamento || 'Cancelado na D4Sign.', usuarioNome: 'D4Sign',
-    });
+    await auditarEnvio(reg, { anterior: reg.etapa, novo: 'cancelado', observacao: res.situacao || reg.motivo_cancelamento || 'Cancelado na D4Sign.' });
   }
   vals.push(reg.id);
   await pool.query(`UPDATE assinaturas_eletronicas SET ${sets.join(', ')} WHERE id = ?`, vals);
@@ -338,11 +560,8 @@ async function gravarFalha(reg, e) {
   vals.push(reg.id);
   await pool.query(`${sql} WHERE id = ?`, vals);
   if (f.etapa === 'erro') {
-    await registrarAuditoria({
-      candidatoId: reg.candidato_id, tabela: 'assinaturas_eletronicas', campo: 'etapa', acao: 'edicao',
-      valorAnterior: reg.etapa, valorNovo: 'erro', observacao: `Envio à D4Sign parou: ${f.ultimo_erro}`, usuarioNome: 'D4Sign',
-    });
-    await criarAlerta(reg.candidato_id, 'assinatura_eletronica', `⚠️ O envio da ficha de adesão à D4Sign parou com erro: ${f.ultimo_erro}`);
+    await auditarEnvio(reg, { anterior: reg.etapa, novo: 'erro', observacao: `Envio à D4Sign parou (${reg.titulo || reg.documento}): ${f.ultimo_erro}` });
+    await alertarCooperado(reg, `⚠️ ${NOME_DOCUMENTO[reg.documento] || 'Documento'}: o envio à D4Sign parou com erro: ${f.ultimo_erro}`);
   }
 }
 
@@ -361,8 +580,9 @@ export async function processarFila(deps = {}) {
     for (let i = 0; i < 50; i++) {
       const usadas = await chamadasNaUltimaHora();
       if (usadas >= cfg.limiteHora) break;
-      const reg = await proximoDaFila(usadas, cfg.limiteHora);
-      if (!reg) break;
+      const prox = await proximoDaFila(usadas, cfg.limiteHora);
+      if (!prox) break;
+      const reg = await comContrato(prox);
       const semChamada = reg.etapa === 'cancelar' && !reg.d4sign_uuid;
       if (!semChamada) await pool.query('INSERT INTO d4sign_chamadas (etapa) VALUES (?)', [reg.etapa]);
       try {

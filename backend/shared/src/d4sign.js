@@ -98,9 +98,10 @@ export async function chamarD4sign(cfg, metodo, caminho, { json, form, fetchImpl
 
 // ── Endpoints usados ─────────────────────────────────────────────────────────
 
-export async function enviarPdf(cfg, { nomeArquivo, pdf }, opts = {}) {
+/** Envia o arquivo (PDF por padrão; a D4Sign aceita também DOC/DOCX/JPG/PNG). */
+export async function enviarPdf(cfg, { nomeArquivo, pdf, mime = 'application/pdf' }, opts = {}) {
   const form = new FormData();
-  form.append('file', new Blob([pdf], { type: 'application/pdf' }), nomeArquivo);
+  form.append('file', new Blob([pdf], { type: mime || 'application/pdf' }), nomeArquivo);
   if (cfg.pasta) form.append('uuid_folder', cfg.pasta);
   const r = await chamarD4sign(cfg, 'POST', `/documents/${encodeURIComponent(cfg.cofre)}/upload`, { ...opts, form });
   const uuid = r?.uuid || r?.uuid_document || r?.[0]?.uuid;

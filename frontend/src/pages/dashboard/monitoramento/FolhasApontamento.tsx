@@ -5,6 +5,9 @@ import {
 } from '../../../api/monitoramentoApi';
 import { addDias } from './jornadaApontamentos';
 import { CooperadoFolha, Folha, htmlFolhas, montarFolhas } from './folhaApontamento';
+import { usePermissoes } from '../../../auth/PermissoesContext';
+import { AssinaturaEletronica, CHAMADAS_POR_DOCUMENTO, enviarFolhaParaAssinatura, listarFolhasAssinatura } from '../../../api/assinaturaApi';
+import { AcoesEnvio, BadgeEnvio, textoSignatarios, useSituacaoD4sign } from '../assinaturaD4signComum';
 
 const POR_PAGINA = 1000;
 const MAX_PAGINAS = 30;
@@ -35,6 +38,13 @@ export const FolhasApontamento: React.FC = () => {
   const [folhas, setFolhas] = useState<Folha[] | null>(null);
   const [gerando, setGerando] = useState(false);
   const [erro, setErro] = useState('');
+  const [aviso, setAviso] = useState('');
+  // Assinatura eletrônica D4Sign (2026-12-23): só aparece com a D4Sign configurada
+  const { temPermissao } = usePermissoes();
+  const situacaoD4sign = useSituacaoD4sign(temPermissao('monitoramento.apontamentos') || temPermissao('monitoramento.cooperados'));
+  const assinaturaAtiva = Boolean(situacaoD4sign?.ativo);
+  const [envios, setEnvios] = useState<Map<number, AssinaturaEletronica>>(new Map());
+  const [enviando, setEnviando] = useState('');
 
   useEffect(() => {
     listarClientesApontamentos().then(setClientes).catch((e) => setErro(e?.message || 'Erro ao carregar os clientes.'));
@@ -61,6 +71,53 @@ export const FolhasApontamento: React.FC = () => {
     return [...porId.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   }, [alocados]);
   const nomeCliente = clientes.find((c) => c.id === empresaId)?.nome_empresa ?? '';
+
+  const carregarEnvios = async () => {
+    if (!assinaturaAtiva || !empresaId) return;
+    try {
+      const lista = await listarFolhasAssinatura(Number(empresaId), dataInicio, dataFim);
+      const mapa = new Map<number, AssinaturaEletronica>();
+      for (const e of lista) if (e.candidato_id && !mapa.has(e.candidato_id)) mapa.set(e.candidato_id, e); // o mais recente primeiro
+      setEnvios(mapa);
+    } catch { setEnvios(new Map()); }
+  };
+  useEffect(() => { if (folhas) carregarEnvios(); else setEnvios(new Map()); }, [folhas, assinaturaAtiva]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const enviarParaAssinatura = async () => {
+    if (!folhas || !situacaoD4sign) return;
+    // Só as que nunca foram enviadas ou cujo envio foi cancelado (erro: usar "Tentar de novo")
+    const pendentes = folhas.filter((f) => { const e = envios.get(f.cooperado.id); return !e || e.etapa === 'cancelado'; });
+    if (!pendentes.length) { setAviso('Todas as folhas deste período já foram enviadas para assinatura.'); return; }
+    const horas = Math.ceil((pendentes.length * CHAMADAS_POR_DOCUMENTO) / situacaoD4sign.limiteHora);
+    const ok = window.confirm(
+      `Enviar ${pendentes.length} folha(s) de ${nomeCliente} (${dataInicio.split('-').reverse().join('/')} a ${dataFim.split('-').reverse().join('/')}) para assinatura na D4Sign?\n\n`
+      + 'Cada folha vai para o e-mail do cooperado e do supervisor do cliente (Carteira de Supervisores).\n'
+      + `Pelo limite da conta (${situacaoD4sign.limiteHora} chamadas por hora), o envio de todas leva cerca de ${horas} hora(s).\n`
+      + `${situacaoD4sign.ambiente === 'producao' ? 'Ambiente de PRODUÇÃO: os documentos têm validade jurídica e usam os créditos da conta.' : 'Ambiente de teste (sandbox).'}`
+    );
+    if (!ok) return;
+    setErro(''); setAviso('');
+    const falhas: string[] = [];
+    let enviadas = 0;
+    for (const [i, f] of pendentes.entries()) {
+      setEnviando(`Enviando ${i + 1} de ${pendentes.length}...`);
+      try {
+        await enviarFolhaParaAssinatura({
+          candidatoId: f.cooperado.id, empresaId: Number(empresaId), inicio: dataInicio, fim: dataFim,
+          html: htmlFolhas([f], { cliente: nomeCliente, inicio: dataInicio, fim: dataFim }),
+        });
+        enviadas++;
+      } catch (e: any) {
+        falhas.push(e?.message || `${f.cooperado.nome}: erro ao enviar.`);
+        // Sem supervisor no cliente: vale para todas, não adianta continuar
+        if (/supervisor/i.test(e?.message || '')) break;
+      }
+    }
+    setEnviando('');
+    if (enviadas) setAviso(`${enviadas} folha(s) na fila de envio à D4Sign. A situação aparece na coluna Assinatura.`);
+    if (falhas.length) setErro(falhas.join('\n'));
+    await carregarEnvios();
+  };
 
   const gerar = async () => {
     setErro('');
@@ -133,19 +190,38 @@ export const FolhasApontamento: React.FC = () => {
         )}
         <button type="button" className="btn-primary-filter" disabled={gerando} onClick={gerar}>{gerando ? 'Gerando...' : 'Gerar folhas'}</button>
         {folhas && folhas.length > 0 && <button type="button" className="btn-secondary-filter" onClick={imprimir}>Imprimir / Exportar PDF</button>}
+        {folhas && folhas.length > 0 && assinaturaAtiva && (
+          <button type="button" className="btn-secondary-filter" disabled={Boolean(enviando)} onClick={enviarParaAssinatura}>
+            {enviando || 'Enviar para assinatura (D4Sign)'}
+          </button>
+        )}
       </div>
-      {erro && <div role="alert" style={{ margin: '0 24px 16px', padding: 12, background: '#fee2e2', color: '#991b1b', borderRadius: 8, fontSize: 13 }}>{erro}</div>}
+      {erro && <div role="alert" style={{ margin: '0 24px 16px', padding: 12, background: '#fee2e2', color: '#991b1b', borderRadius: 8, fontSize: 13, whiteSpace: 'pre-wrap' }}>{erro}</div>}
+      {aviso && <div role="status" style={{ margin: '0 24px 16px', padding: 12, background: '#dcfce7', color: '#166534', borderRadius: 8, fontSize: 13 }}>{aviso}</div>}
       {folhas && (folhas.length === 0
         ? <p role="status" style={{ padding: '0 24px 24px', color: '#64748b', fontSize: 14 }}>Nenhum cooperado encontrado para este projeto no período.</p>
         : (
           <div className="table-responsive">
             <table className="monitoramento-table" style={{ fontSize: 12.5 }}>
-              <thead><tr><th>Cooperado</th><th>Matrícula</th><th>CPF</th><th>Atividade</th><th style={{ textAlign: 'right' }}>Dias com registro</th></tr></thead>
+              <thead><tr><th>Cooperado</th><th>Matrícula</th><th>CPF</th><th>Atividade</th><th style={{ textAlign: 'right' }}>Dias com registro</th>{assinaturaAtiva && <th>Assinatura (D4Sign)</th>}</tr></thead>
               <tbody>
                 {folhas.map((f) => (
                   <tr key={f.cooperado.id}>
                     <td><strong>{f.cooperado.nome}</strong></td><td>{f.cooperado.matricula || '—'}</td><td>{f.cooperado.cpf ? formatarCPF(f.cooperado.cpf) : '—'}</td>
                     <td>{f.cooperado.atividade || '—'}</td><td style={{ textAlign: 'right' }}>{f.diasComRegistro}</td>
+                    {assinaturaAtiva && (() => {
+                      const e = envios.get(f.cooperado.id);
+                      return (
+                        <td title={e ? `Assinam: ${textoSignatarios(e)}${e.ultimo_erro ? `\n${e.ultimo_erro}` : ''}` : undefined}>
+                          {e ? (
+                            <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                              <BadgeEnvio envio={e} />
+                              <AcoesEnvio envio={e} onAlterado={carregarEnvios} onErro={setErro} onOk={setAviso} />
+                            </span>
+                          ) : <span style={{ color: '#94a3b8' }}>Não enviada</span>}
+                        </td>
+                      );
+                    })()}
                   </tr>
                 ))}
               </tbody>

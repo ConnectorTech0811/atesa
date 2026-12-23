@@ -110,7 +110,8 @@ export type TipoDocumento =
   | 'comprovante_residencia' | 'comprovante_bancario'
   | 'cnh' | 'certificado' | 'declaracao_adesao' | 'contrato' | 'outro'
   // Gerado pelo sistema quando a D4Sign conclui a assinatura (não é enviado pelo usuário)
-  | 'ficha_adesao_assinada';
+  | 'ficha_adesao_assinada'
+  | 'folha_apontamento_assinada';
 
 /** Documentos obrigatórios da adesão (mesma lista do servidor em beneficiosRepository.js). */
 export const DOCS_OBRIGATORIOS_ADESAO: TipoDocumento[] = [
@@ -152,10 +153,11 @@ export const ROTULO_TIPO_DOC: Record<TipoDocumento, string> = {
   contrato:               'Contrato',
   outro:                  'Outro Documento',
   ficha_adesao_assinada:  'Ficha de Adesão Assinada (D4Sign)',
+  folha_apontamento_assinada: 'Folha de Apontamento Assinada (D4Sign)',
 };
 
 /** Tipos que só o sistema grava (não aparecem na lista de envio). */
-export const TIPOS_DOC_DO_SISTEMA: TipoDocumento[] = ['ficha_adesao_assinada'];
+export const TIPOS_DOC_DO_SISTEMA: TipoDocumento[] = ['ficha_adesao_assinada', 'folha_apontamento_assinada'];
 
 export interface Documento {
   id: number;

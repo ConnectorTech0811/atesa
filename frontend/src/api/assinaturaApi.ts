@@ -11,8 +11,14 @@ export interface SituacaoD4sign {
 
 export interface AssinaturaEletronica {
   id: number;
-  candidato_id: number;
-  documento: string;
+  candidato_id: number | null;
+  documento: 'ficha_adesao' | 'folha_apontamento' | 'contrato';
+  titulo: string | null;
+  empresa_id: number | null;
+  periodo_inicio: string | null;
+  periodo_fim: string | null;
+  referencia_id: number | null;
+  mime: string | null;
   etapa: string;
   rotulo: string;
   d4sign_uuid: string | null;
@@ -46,6 +52,28 @@ export function listarAssinaturas(candidatoId: number): Promise<AssinaturaEletro
 export function enviarFichaParaAssinatura(candidatoId: number, html: string): Promise<AssinaturaEletronica> {
   return apiPost(`/beneficios/candidatos/${candidatoId}/assinaturas/ficha-adesao`, { html });
 }
+
+// Folha de apontamento: um envio por cooperado
+export function listarFolhasAssinatura(empresaId: number, inicio: string, fim: string): Promise<AssinaturaEletronica[]> {
+  return apiGet(`/beneficios/assinaturas/folhas?empresaId=${empresaId}&inicio=${inicio}&fim=${fim}`);
+}
+
+export function enviarFolhaParaAssinatura(dados: { candidatoId: number; empresaId: number; inicio: string; fim: string; html: string }): Promise<AssinaturaEletronica> {
+  return apiPost('/beneficios/assinaturas/folha', dados);
+}
+
+// Contratos do Jurídico: anexo do contrato
+export function listarAssinaturasContratos(documentoIds: number[]): Promise<AssinaturaEletronica[]> {
+  if (!documentoIds.length) return Promise.resolve([]);
+  return apiGet(`/beneficios/assinaturas/contratos?documentos=${documentoIds.join(',')}`);
+}
+
+export function enviarContratoParaAssinatura(documentoId: number, emails: string[], incluirCooperativa: boolean): Promise<AssinaturaEletronica> {
+  return apiPost('/beneficios/assinaturas/contrato', { documentoId, emails, incluirCooperativa });
+}
+
+/** Chamadas à D4Sign por documento (upload, signatários, aviso, envio e download). */
+export const CHAMADAS_POR_DOCUMENTO = 5;
 
 export function cancelarAssinatura(id: number, motivo: string): Promise<AssinaturaEletronica> {
   return apiPost(`/beneficios/assinaturas/${id}/cancelar`, { motivo });

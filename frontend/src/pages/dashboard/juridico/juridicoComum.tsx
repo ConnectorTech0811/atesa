@@ -6,6 +6,12 @@ import {
   adicionarAndamento, anexarDocumentoJuridico, baixarDocumentoJuridico, buscarCooperadosJuridico, mudarStatusPrazo, obterOpcoesJuridico, salvarPrazo,
 } from '../../../api/juridicoApi';
 import ModalFormulario, { CampoFormulario } from '../financeiro/ModalFormulario';
+import { usePermissoes } from '../../../auth/PermissoesContext';
+import { AssinaturaEletronica, enviarContratoParaAssinatura, listarAssinaturasContratos } from '../../../api/assinaturaApi';
+import { AcoesEnvio, BadgeEnvio, emAndamento, textoSignatarios, useSituacaoD4sign } from '../assinaturaD4signComum';
+
+// Formatos que a D4Sign aceita (2026-12-23)
+const ASSINAVEL = /\.(pdf|docx?|jpe?g|png)$/i;
 
 export type PropsModal = React.ComponentProps<typeof ModalFormulario>;
 
@@ -241,6 +247,42 @@ export const BlocosDoRegistro: React.FC<{
     onClose: () => setModal(null),
   });
 
+  // Assinatura eletrônica D4Sign dos anexos do contrato (2026-12-23)
+  const { temPermissao } = usePermissoes();
+  const assinaContrato = entidade === 'contrato' && temPermissao('juridico.contratos');
+  const situacaoD4sign = useSituacaoD4sign(assinaContrato);
+  const d4signAtiva = assinaContrato && Boolean(situacaoD4sign?.ativo);
+  const [envios, setEnvios] = useState<Map<number, AssinaturaEletronica>>(new Map());
+  const idsDocs = documentos.map((d) => d.id).join(',');
+  const carregarEnvios = async () => {
+    if (!d4signAtiva) return;
+    try {
+      const lista = await listarAssinaturasContratos(documentos.map((d) => d.id));
+      const mapa = new Map<number, AssinaturaEletronica>();
+      for (const e of lista) if (e.referencia_id && !mapa.has(e.referencia_id)) mapa.set(e.referencia_id, e);
+      setEnvios(mapa);
+    } catch { setEnvios(new Map()); }
+  };
+  useEffect(() => { carregarEnvios(); }, [d4signAtiva, idsDocs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const enviarAssinatura = (d: DocumentoJuridico) => setModal({
+    titulo: 'Enviar para assinatura (D4Sign)',
+    descricao: `${d.nome_arquivo}: cada pessoa recebe o pedido de assinatura por e-mail. Quando todos assinarem, o PDF assinado entra nos anexos deste contrato.`
+      + (situacaoD4sign?.ambiente === 'producao' ? ' Ambiente de PRODUÇÃO: o documento tem validade jurídica e usa os créditos da conta.' : ''),
+    campos: [
+      { nome: 'emails', rotulo: 'E-mails de quem assina', tipo: 'textarea', obrigatorio: true, placeholder: 'Um por linha ou separados por vírgula (cliente, testemunhas...)' },
+      ...(situacaoD4sign?.signatariosEmpresa
+        ? [{ nome: 'incluirCooperativa', rotulo: 'Cooperativa', tipo: 'checkbox' as const, placeholder: `Incluir quem assina pela cooperativa (${situacaoD4sign.signatariosEmpresa})` }]
+        : []),
+    ],
+    valoresIniciais: { incluirCooperativa: Boolean(situacaoD4sign?.signatariosEmpresa) },
+    onConfirmar: async (v) => {
+      const emails = String(v.emails || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+      await enviarContratoParaAssinatura(d.id, emails, Boolean(v.incluirCooperativa));
+      await carregarEnvios();
+    },
+    onClose: () => setModal(null),
+  });
+
   const secao = (titulo: string, botao: React.ReactNode, corpo: React.ReactNode) => (
     <div style={{ marginTop: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
@@ -279,6 +321,26 @@ export const BlocosDoRegistro: React.FC<{
                 </button>
                 {d.descricao && <span> — {d.descricao}</span>}
                 <span style={{ color: '#94a3b8' }}> ({d.enviado_por_nome ?? '—'}, {dataHora(d.criado_em)})</span>
+                {d4signAtiva && (() => {
+                  const e = envios.get(d.id);
+                  if (e) {
+                    return (
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', margin: '4px 0 8px' }} title={e.ultimo_erro || undefined}>
+                        <BadgeEnvio envio={e} /><span style={{ color: '#64748b', fontSize: 12 }}>Assinam: {textoSignatarios(e)}</span>
+                        <AcoesEnvio envio={e} onAlterado={async () => { await carregarEnvios(); await onAlterado(); }} onErro={onErro} />
+                        {!emAndamento(e) && e.etapa !== 'concluido' && (
+                          <button type="button" className="btn-secondary-filter" style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => enviarAssinatura(d)}>Enviar de novo</button>
+                        )}
+                      </div>
+                    );
+                  }
+                  if (!ASSINAVEL.test(d.nome_arquivo) || d.enviado_por_nome === 'D4Sign (assinatura eletrônica)') return null;
+                  return (
+                    <button type="button" className="btn-secondary-filter" style={{ marginLeft: 8, padding: '2px 8px', fontSize: 12 }} onClick={() => enviarAssinatura(d)}>
+                      Enviar para assinatura (D4Sign)
+                    </button>
+                  );
+                })()}
               </li>
             ))}
           </ul>
