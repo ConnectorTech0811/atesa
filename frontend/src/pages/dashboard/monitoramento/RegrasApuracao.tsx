@@ -292,7 +292,7 @@ export const RegrasApuracao: React.FC = () => {
                   <input type="checkbox" checked={regras.hora_noturna_reduzida} onChange={(e) => upd('hora_noturna_reduzida', e.target.checked)} />
                   Hora noturna reduzida (52min30s)
                 </label>
-                <Ajuda>O adicional só é pago nas vagas marcadas com adicional noturno no Parâmetro.</Ajuda>
+                <Ajuda>Pago nas vagas com adicional noturno no Parâmetro (diurnas também). Hora noturna feita em plantão diurno é paga proporcional ao valor da vaga (÷ horas desta janela).</Ajuda>
               </div>
               <div className="filter-item">
                 <label htmlFor="ra-pan">Adicional noturno (%)</label>

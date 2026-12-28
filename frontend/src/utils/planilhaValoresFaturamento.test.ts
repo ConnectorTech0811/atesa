@@ -205,3 +205,21 @@ describe('regras confirmadas pela ATESA (2026-12-22)', () => {
 });
 
 function r2(n: number) { return Math.round((n + Number.EPSILON) * 100) / 100; }
+
+describe('adicional noturno em plantão diurno (GRALAB, 2026-12-28)', () => {
+  const vagaDiurna = vaga({
+    salario_base: 70, tipo_escala: 'plantao', insalubridade: 'pre', valor_insalubridade: 10.81, adicional_noturno: true,
+    valor_adicional_noturno: 15.26, horario: '11:00 às 20:00',
+  });
+
+  it('paga o valor da vaga proporcional às horas noturnas (÷ 7 h da janela 22h–5h), sem pendência', () => {
+    const v = calcularLinhaValores(linha({ pl_diurno: 3, pl_noturno: 0, ad_noturno: 2 }), vagaDiurna, params());
+    expect(v.ad_noturno).toBe(r2(15.26 * 2 / 7));
+    expect(v.pendencias.some((p) => p.includes('noturn'))).toBe(false);
+  });
+
+  it('plantão noturno continua com o valor cheio por plantão', () => {
+    const v = calcularLinhaValores(linha({ pl_diurno: 0, pl_noturno: 4, ad_noturno: 28 }), { ...vagaDiurna, horario: '20:00 às 05:00' }, params());
+    expect(v.ad_noturno).toBe(r2(15.26 * 4));
+  });
+});

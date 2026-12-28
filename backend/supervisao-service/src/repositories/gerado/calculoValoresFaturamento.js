@@ -43,6 +43,18 @@ function horasDoHorario(horario) {
   if (min <= 0) min += 24 * 60;
   return min / 60;
 }
+function horasDaJanelaNoturna(inicio, fim) {
+  const min = (s) => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(s ?? ""));
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  };
+  const a = min(inicio ?? "22:00");
+  const b = min(fim ?? "05:00");
+  if (a === null || b === null) return 7;
+  let d = b - a;
+  if (d <= 0) d += 24 * 60;
+  return d / 60;
+}
 function parametrosDasReferencias(ref, ajustes, regras) {
   const taxaAdmPorUnidade = /* @__PURE__ */ new Map();
   for (const u of ref.unidades) if (u.taxa_adm_percentual !== null) taxaAdmPorUnidade.set(u.id, u.taxa_adm_percentual);
@@ -57,7 +69,8 @@ function parametrosDasReferencias(ref, ajustes, regras) {
     dar: ref.aliquotas.dar,
     salarioMinimo: ref.salario_minimo,
     percentualAdNoturno: regras?.percentual_adicional_noturno ?? PERCENTUAL_AD_NOTURNO,
-    darIncluiVt: !!regras?.dar_inclui_vt
+    darIncluiVt: !!regras?.dar_inclui_vt,
+    horasJanelaNoturna: horasDaJanelaNoturna(regras?.noturno_inicio, regras?.noturno_fim)
   };
 }
 var ZERO = {
@@ -154,7 +167,7 @@ function calcularLinhaValores(l, vaga, p) {
       const plNoturnos = Number(l.pl_noturno) || 0;
       adNoturno = anInformado * plNoturnos;
       if (plNoturnos === 0 && Number(l.ad_noturno) > 0) {
-        pendencias.push(`${l.ad_noturno} h noturnas apuradas sem plant\xE3o noturno: o adicional noturno da vaga \xE9 por plant\xE3o noturno.`);
+        adNoturno = anInformado * (Number(l.ad_noturno) / (p.horasJanelaNoturna || 7));
       }
     } else {
       adNoturno = anInformado * quantidade;
@@ -305,6 +318,7 @@ export {
   baixarPlanilhaValores,
   calcularLinhaValores,
   calcularPlanilhaValores,
+  horasDaJanelaNoturna,
   horasDoHorario,
   parametrosDasReferencias,
   totaisValores

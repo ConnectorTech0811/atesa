@@ -13,7 +13,8 @@
 //  • Valor da hora = (remuneração + insalubridade/periculosidade) ÷ horas da jornada
 //    (horário da vaga; sem horário: 12 h no plantão, 8 h no procedimento, 220 h no mensal).
 //  • Adicional noturno (só vaga com Ad. Noturno = Sim): com valor (R$) informado na vaga, valor × plantões
-//    noturnos (procedimento: × dias; mensal: proporcional ao mês); sem valor informado,
+//    noturnos (procedimento: × dias; mensal: proporcional ao mês); horas noturnas em plantão diurno:
+//    valor ÷ horas da janela noturna (22h–5h = 7 h) × horas noturnas apuradas; sem valor informado,
 //    valor da hora × % do cliente (Regras de apuração; padrão 20%, alguns clientes 30%) × horas noturnas apuradas.
 //  • Hora excedente 50% = valor da hora × 1,5 × horas excedentes apuradas;
 //    hora excedente 100% (lançada pela Supervisão) = valor da hora × 2.
@@ -68,12 +69,25 @@ export interface ParametrosCalculo {
   percentualAdNoturno?: number;
   /** D.A.R. também sobre o VT (regra do cliente). */
   darIncluiVt?: boolean;
+  /** Horas da janela do adicional noturno do cliente (22:00–05:00 = 7 h): base do adicional proporcional. */
+  horasJanelaNoturna?: number;
+}
+
+/** '22:00' e '05:00' → 7 (horas da janela do adicional noturno). */
+export function horasDaJanelaNoturna(inicio?: string | null, fim?: string | null): number {
+  const min = (s?: string | null) => { const m = /^(\d{1,2}):(\d{2})/.exec(String(s ?? '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  const a = min(inicio ?? '22:00');
+  const b = min(fim ?? '05:00');
+  if (a === null || b === null) return 7;
+  let d = b - a;
+  if (d <= 0) d += 24 * 60;
+  return d / 60;
 }
 
 export function parametrosDasReferencias(
   ref: ReferenciasValoresFaturamento,
   ajustes: { taxaAdmPadrao: number | null; issPercentual: number | null },
-  regras?: Pick<RegrasApuracao, 'percentual_adicional_noturno' | 'dar_inclui_vt'> | null,
+  regras?: (Pick<RegrasApuracao, 'percentual_adicional_noturno' | 'dar_inclui_vt'> & Partial<Pick<RegrasApuracao, 'noturno_inicio' | 'noturno_fim'>>) | null,
 ): ParametrosCalculo {
   const taxaAdmPorUnidade = new Map<number, number>();
   for (const u of ref.unidades) if (u.taxa_adm_percentual !== null) taxaAdmPorUnidade.set(u.id, u.taxa_adm_percentual);
@@ -89,6 +103,7 @@ export function parametrosDasReferencias(
     salarioMinimo: ref.salario_minimo,
     percentualAdNoturno: regras?.percentual_adicional_noturno ?? PERCENTUAL_AD_NOTURNO,
     darIncluiVt: !!regras?.dar_inclui_vt,
+    horasJanelaNoturna: horasDaJanelaNoturna(regras?.noturno_inicio, regras?.noturno_fim),
   };
 }
 
@@ -204,8 +219,10 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
     } else if (unidade === 'plantão') {
       const plNoturnos = Number(l.pl_noturno) || 0;
       adNoturno = anInformado * plNoturnos;
+      // Horas noturnas feitas em plantão diurno (ex.: saída depois das 22h): o valor da vaga é do período
+      // noturno inteiro, então paga proporcional às horas noturnas (GRALAB, 2026-12-28)
       if (plNoturnos === 0 && Number(l.ad_noturno) > 0) {
-        pendencias.push(`${l.ad_noturno} h noturnas apuradas sem plantão noturno: o adicional noturno da vaga é por plantão noturno.`);
+        adNoturno = anInformado * (Number(l.ad_noturno) / (p.horasJanelaNoturna || 7));
       }
     } else {
       adNoturno = anInformado * quantidade;
