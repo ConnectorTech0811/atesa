@@ -261,7 +261,10 @@ export interface ValorClienteSalvo {
 /** O que entrou na conta de uma linha da planilha (jornada do App ou plantão realizado da escala). */
 export interface DetalheLinhaFaturamento {
   data: string;
-  origem: 'app' | 'escala_realizada';
+  origem: 'app' | 'escala_realizada' | 'planilha_mensal';
+  /** planilha_mensal: dias e atividade informados pelo cliente */
+  dias?: number;
+  atividade?: string | null;
   inicio: string | null;
   fim: string | null;
   fim_data: string | null;
@@ -473,6 +476,45 @@ export function excluirValoresCliente(filtros: { competencia: string; empresaId?
   return apiDelete(`/supervisao/faturamento/valores-cliente${buildQuery(filtros)}`);
 }
 
+// Horas do mês enviadas pelo cliente (planilha por cooperado, sem batidas por dia) — 2026-12-28
+export interface LinhaHorasMensais {
+  linha: number;
+  nome: string;
+  matricula: string;
+  atividade: string;
+  dias: number | string;
+  total_horas: number | string;
+  he50_horas: number | string;
+  an_horas: number | string;
+}
+
+export interface HorasMensaisSalvas {
+  id: number;
+  candidato_id: number;
+  cooperado_nome: string;
+  matricula: string | null;
+  atividade: string | null;
+  dias: string;
+  total_horas: string;
+  he50_horas: string;
+  an_horas: string;
+  arquivo: string | null;
+  importado_por_nome: string | null;
+  criado_em: string;
+}
+
+export function importarHorasMensais(dados: { competencia: string; empresaId: number; arquivo?: string; linhas: LinhaHorasMensais[] }): Promise<ResultadoImportacao> {
+  return apiPost<ResultadoImportacao>('/supervisao/faturamento/horas-mensais/importar', dados);
+}
+
+export function listarHorasMensais(filtros: { competencia: string; empresaId: number }): Promise<HorasMensaisSalvas[]> {
+  return apiGet<HorasMensaisSalvas[]>(`/supervisao/faturamento/horas-mensais${buildQuery(filtros)}`);
+}
+
+export function excluirHorasMensais(filtros: { competencia: string; empresaId: number }): Promise<{ ok: boolean; removidos: number }> {
+  return apiDelete(`/supervisao/faturamento/horas-mensais${buildQuery(filtros)}`);
+}
+
 // Modelo da planilha de faturamento vinculado ao cliente
 export interface ModeloPlanilhaCliente {
   empresa_id: number;
@@ -517,6 +559,8 @@ export interface ClienteComDados {
   jornadas: number;
   plantoes: number;
   cooperados_alocados: number;
+  /** cooperados com horas do mês importadas da planilha do cliente */
+  horas_mensais?: number;
   tem_dados: boolean;
 }
 

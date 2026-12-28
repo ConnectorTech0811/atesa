@@ -218,3 +218,65 @@ export async function lerPlanilhaValoresCliente(arquivo: File): Promise<{ linhas
   }
   return { linhas, colunasEncontradas: Object.keys(mapa) };
 }
+
+// ── Horas do mês enviadas pelo cliente (2026-12-28) ─────────────────────────
+// Planilha com uma linha por cooperado/atividade: dias trabalhados, total de horas, HE 50% e adicional noturno.
+const SINONIMOS_HORAS: Record<'nome' | 'matricula' | 'atividade' | 'competencia' | 'dias' | 'total_horas' | 'he50_horas' | 'an_horas', string[]> = {
+  nome: ['NOME', 'COOPERADO', 'NOMEDOCOOPERADO'],
+  matricula: ['MATRICULA', 'MAT'],
+  atividade: ['ATIVIDADE', 'FUNCAO', 'CARGO'],
+  competencia: ['COMPETENCIA'],
+  dias: ['DIASTRABALHADOS', 'DIAS'],
+  total_horas: ['TOTALHORAS', 'TOTALDEHORAS', 'HORAS', 'HORASTRABALHADAS'],
+  he50_horas: ['HORAEXCED', 'HORAEXCEDENTE', 'HORAEXCEDENTE', 'HORAEXTRA', 'HE'],
+  an_horas: ['ADNOTURNO', 'ADICIONALNOTURNO', 'AN'],
+};
+
+export interface LeituraHorasMensais {
+  linhas: import('../api/escalaFaturamentoApi').LinhaHorasMensais[];
+  competencias: string[];
+}
+
+export async function lerPlanilhaHorasMensais(arquivo: File): Promise<LeituraHorasMensais> {
+  const XLSX = await carregarXlsx();
+  const wb = XLSX.read(new Uint8Array(await arquivo.arrayBuffer()), { type: 'array' });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  if (!ws) throw new Error('A planilha está vazia.');
+  const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: null, blankrows: false });
+  // "HORA EXCED. 50%" normalizado vira "HORAEXCED": compara pelo início do cabeçalho
+  const casa = (h: string, lista: string[]) => lista.some((s) => h === s || (s.length >= 8 && h.startsWith(s)));
+  let idxCab = -1;
+  let mapa: Partial<Record<keyof typeof SINONIMOS_HORAS, number>> = {};
+  for (let r = 0; r < Math.min(15, aoa.length); r++) {
+    const cab = (aoa[r] || []).map(normalizar);
+    const m: typeof mapa = {};
+    (Object.keys(SINONIMOS_HORAS) as (keyof typeof SINONIMOS_HORAS)[]).forEach((campo) => {
+      const i = cab.findIndex((h, j) => casa(h, SINONIMOS_HORAS[campo]) && !Object.values(m).includes(j));
+      if (i >= 0) m[campo] = i;
+    });
+    if (m.total_horas !== undefined && (m.matricula !== undefined || m.nome !== undefined)) { idxCab = r; mapa = m; break; }
+  }
+  if (idxCab < 0) throw new Error('Não encontrei as colunas "MATRÍCULA"/"COOPERADO" e "TOTAL HORAS" na planilha.');
+  const pegar = (row: unknown[], campo: keyof typeof SINONIMOS_HORAS) => {
+    const i = mapa[campo];
+    const v = i === undefined ? null : row[i];
+    return v === null || v === undefined ? '' : (v as string | number);
+  };
+  const linhas: LeituraHorasMensais['linhas'] = [];
+  const competencias = new Set<string>();
+  for (let r = idxCab + 1; r < aoa.length; r++) {
+    const row = aoa[r] || [];
+    const matricula = String(pegar(row, 'matricula')).trim();
+    const nome = String(pegar(row, 'nome')).trim();
+    if (!matricula && !nome) continue;
+    const comp = String(pegar(row, 'competencia')).trim();
+    if (comp) competencias.add(comp);
+    linhas.push({
+      linha: r + 1, nome, matricula,
+      atividade: String(pegar(row, 'atividade')).trim(),
+      dias: pegar(row, 'dias'), total_horas: pegar(row, 'total_horas'),
+      he50_horas: pegar(row, 'he50_horas'), an_horas: pegar(row, 'an_horas'),
+    });
+  }
+  return { linhas, competencias: [...competencias] };
+}

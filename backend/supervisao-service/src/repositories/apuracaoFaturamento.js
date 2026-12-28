@@ -47,11 +47,19 @@ export function resolverAlocacao(item, alocacoesDoCand, data) {
   return base.length === 1 ? base[0].id : null;
 }
 
+/** Atividade comparável: sem acento, caixa alta, sem o prefixo "COBERTURA -" e sem o gênero de ENFERMEIRA/O. */
+export function normalizarAtividade(s) {
+  return String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+    .replace(/^\s*COBERTURA\s*-\s*/, '').replace(/\bENFERMEIRA\b/g, 'ENFERMEIRO').replace(/\s+/g, ' ').trim();
+}
+
 function novoResumo() {
   return {
     minutos_apontados: 0, minutos_trabalhados: 0, minutos_previstos: 0, minutos_escala: 0,
     minutos_extra: 0, minutos_falta: 0, minutos_noturnos: 0, minutos_ad_noturno: 0,
     minutos_extra_manual: 0, minutos_extra_100_manual: 0, minutos_ad_noturno_manual: 0, bonificacao_sistema: 0,
+    // Totais do mês lançados pela planilha de horas do cliente (sem batidas por dia)
+    dias_mensais: 0,
     dias: new Set(), pl_diurno: 0, pl_noturno: 0, jornadas: 0,
     // O que entrou na conta, para conferência na planilha (2026-12-01)
     detalhes: [],
@@ -68,11 +76,13 @@ function novoResumo() {
  * @param {object[]} p.apontamentos     batidas com margem de 1 dia antes/depois do período
  * @param {object[]} p.escalas          plantões dos cooperados no período (qualquer cliente)
  * @param {object[]} p.complementos     complementos da Supervisão no período
+ * @param {object[]} [p.horasMensais]   totais do mês importados da planilha de horas do cliente
+ *                                      (dias, total de horas, HE 50% e adicional noturno por cooperado/atividade)
  * @param {{inicio:string, fim:string}} p.periodo
  * @param {string} p.hoje               data local (plantões futuros não viram falta)
  * @param {number} p.empresaId
  */
-export function apurarAlocacoes({ alocacoes, todasAlocacoes, apontamentos, escalas, complementos, periodo, hoje, empresaId, regras = REGRAS_PADRAO }) {
+export function apurarAlocacoes({ alocacoes, todasAlocacoes, apontamentos, escalas, complementos, horasMensais = [], periodo, hoje, empresaId, regras = REGRAS_PADRAO }) {
   const reg = { ...REGRAS_PADRAO, ...regras };
   const doCliente = new Map(alocacoes.map((a) => [Number(a.id), a]));
   const porCand = new Map();
@@ -260,6 +270,32 @@ export function apurarAlocacoes({ alocacoes, todasAlocacoes, apontamentos, escal
     if (c.tipo === 'desconto') r.minutos_extra_manual -= mins;
     if (c.tipo === 'adicional_noturno') r.minutos_ad_noturno_manual += mins;
     if (c.tipo === 'bonificacao') r.bonificacao_sistema += Number(c.valor) || 0;
+  }
+
+  // Horas do mês lançadas pela planilha do cliente (2026-12-28): entram como horas apontadas.
+  // Vão para a linha do cooperado com a mesma atividade (sem o prefixo "COBERTURA - "); sem ela, para a 1ª linha dele.
+  for (const h of horasMensais) {
+    const linhas = linhasDoCand.get(h.candidato_id) || [];
+    if (!linhas.length) continue;
+    const atividade = normalizarAtividade(h.atividade);
+    const alocId = linhas.find((id) => atividade && normalizarAtividade(doCliente.get(id).cargo) === atividade) ?? linhas[0];
+    const r = resumos.get(alocId);
+    const minutos = Math.round((Number(h.total_horas) || 0) * 60);
+    r.minutos_apontados += minutos;
+    r.minutos_trabalhados += minutos;
+    r.minutos_extra_manual += Math.round((Number(h.he50_horas) || 0) * 60);
+    r.minutos_ad_noturno_manual += Math.round((Number(h.an_horas) || 0) * 60);
+    r.dias_mensais += Number(h.dias) || 0;
+    r.detalhes.push({
+      data: periodo.inicio, origem: 'planilha_mensal', inicio: null, fim: null, fim_data: null, minutos,
+      turno: null, com_escala: false, dias: Number(h.dias) || 0, atividade: h.atividade || null,
+    });
+    if (doCliente.get(alocId).sem_alocacao) {
+      r.inconsistencias.push({
+        tipo: 'escala_sem_alocacao', data: periodo.inicio,
+        descricao: `Horas do mês (${h.atividade || 'sem atividade'}) lançadas pela planilha do cliente sem alocação ativa do cooperado neste cliente.`,
+      });
+    }
   }
 
   return resumos;

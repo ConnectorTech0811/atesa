@@ -88,6 +88,30 @@ export function inicializarTabelasEscalaFaturamento() {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
       `);
 
+      // Horas do mês enviadas pelo cliente (planilha por cooperado, sem batidas por dia) — 2026-12-28
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS supervisao_horas_mensais (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          competencia CHAR(7) NOT NULL,
+          empresa_id INT NOT NULL,
+          candidato_id INT NOT NULL,
+          matricula VARCHAR(20) NULL,
+          nome VARCHAR(200) NULL,
+          atividade VARCHAR(150) NULL,
+          dias DECIMAL(6,2) NOT NULL DEFAULT 0,
+          total_horas DECIMAL(8,2) NOT NULL DEFAULT 0,
+          he50_horas DECIMAL(8,2) NOT NULL DEFAULT 0,
+          an_horas DECIMAL(8,2) NOT NULL DEFAULT 0,
+          linha_planilha INT NULL,
+          arquivo VARCHAR(200) NULL,
+          importado_por_id INT NULL,
+          importado_por_nome VARCHAR(150) NULL,
+          criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_shm_comp_emp (competencia, empresa_id),
+          INDEX idx_shm_cand (candidato_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+      `);
+
       // Vínculo da escala com o que está parametrizado (unidade/local, vaga e atividade)
       for (const col of ['vaga_id INT NULL', 'unidade_id INT NULL', 'atividade VARCHAR(200) NULL']) {
         try { await pool.query(`ALTER TABLE supervisao_escalas ADD COLUMN ${col}`); } catch { /* coluna já existe */ }
@@ -1269,6 +1293,126 @@ export async function excluirValoresCliente({ competencia, empresaId }) {
   return { ok: true, removidos: res.affectedRows };
 }
 
+// ── Horas do mês enviadas pelo cliente (planilha por cooperado) — 2026-12-28 ──
+// Para clientes que mandam só os totais do mês (dias, total de horas, HE 50%, adicional noturno),
+// sem as batidas de cada dia. Casa pela matrícula; sem matrícula no sistema, pelo nome (único).
+// Uma nova importação substitui a anterior do mesmo cliente e competência.
+const normalizarNome = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+
+export async function importarHorasMensais({ competencia, empresaId, linhas, arquivo }, usuario) {
+  await inicializarTabelasEscalaFaturamento();
+  intervaloCompetencia(competencia);
+  const emp = Number(empresaId);
+  if (!emp) throw erro400('Selecione o cliente.');
+  if (!Array.isArray(linhas) || linhas.length === 0) throw erro400('A planilha não possui linhas para importar.');
+
+  const [cands] = await pool.query(`SELECT id, nome, matricula FROM ra_candidatos`);
+  const porMatricula = new Map();
+  const porNome = new Map();
+  for (const c of cands) {
+    if (c.matricula) porMatricula.set(normalizarMatricula(c.matricula), c);
+    const n = normalizarNome(c.nome);
+    porNome.set(n, porNome.has(n) ? null : c); // null = nome repetido no cadastro
+  }
+
+  const erros = [];
+  const avisos = [];
+  const validas = [];
+  linhas.forEach((l, i) => {
+    const linha = Number(l.linha) || i + 2;
+    const mat = normalizarMatricula(l.matricula);
+    const nome = String(l.nome || '').trim();
+    let cand = mat ? porMatricula.get(mat) : null;
+    if (!cand && nome) {
+      const pn = porNome.get(normalizarNome(nome));
+      if (pn) {
+        cand = pn;
+        avisos.push({ linha, matricula: mat, nome, motivo: `Matrícula ${mat || '(vazia)'} não encontrada; identificado pelo nome (cadastro com matrícula ${pn.matricula || 'vazia'}).` });
+      } else if (pn === null) {
+        erros.push({ linha, matricula: mat, nome, motivo: 'Matrícula não encontrada e há mais de um cadastro com este nome.' });
+        return;
+      }
+    }
+    if (!cand) {
+      erros.push({ linha, matricula: mat, nome, motivo: 'Cooperado não encontrado no sistema (matrícula e nome).' });
+      return;
+    }
+    const valores = {};
+    for (const k of ['dias', 'total_horas', 'he50_horas', 'an_horas']) {
+      const n = numeroOuZero(l[k]);
+      if (Number.isNaN(n) || n < 0) {
+        erros.push({ linha, matricula: mat, nome: nome || cand.nome, motivo: `Valor inválido em ${k}: "${l[k]}".` });
+        return;
+      }
+      valores[k] = r2(n);
+    }
+    if (mat && cand.matricula && normalizarMatricula(cand.matricula) === mat && nome && normalizarNome(nome) !== normalizarNome(cand.nome)) {
+      avisos.push({ linha, matricula: mat, nome, motivo: `Nome diferente do cadastro (${cand.nome}). Importado pela matrícula.` });
+    }
+    validas.push({ linha, cand, atividade: String(l.atividade || '').trim().slice(0, 150) || null, ...valores });
+  });
+
+  if (validas.length) {
+    const [alocs] = await pool.query(
+      `SELECT DISTINCT candidato_id FROM ra_alocacoes WHERE empresa_id = ? AND candidato_id IN (?) AND status <> 'cancelada'`,
+      [emp, [...new Set(validas.map((v) => v.cand.id))]]
+    );
+    const alocados = new Set(alocs.map((a) => a.candidato_id));
+    for (const v of validas) {
+      if (!alocados.has(v.cand.id)) {
+        avisos.push({ linha: v.linha, matricula: v.cand.matricula || '', nome: v.cand.nome, motivo: 'Sem alocação neste cliente: as horas entram numa linha "sem alocação" e ficam como divergência no processo até a alocação ser feita.' });
+      }
+    }
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.query(`DELETE FROM supervisao_horas_mensais WHERE competencia = ? AND empresa_id = ?`, [competencia, emp]);
+    if (validas.length) {
+      await conn.query(
+        `INSERT INTO supervisao_horas_mensais
+           (competencia, empresa_id, candidato_id, matricula, nome, atividade, dias, total_horas, he50_horas, an_horas,
+            linha_planilha, arquivo, importado_por_id, importado_por_nome)
+         VALUES ?`,
+        [validas.map((v) => [competencia, emp, v.cand.id, v.cand.matricula || null, v.cand.nome, v.atividade, v.dias, v.total_horas,
+          v.he50_horas, v.an_horas, v.linha, String(arquivo || '').slice(0, 200) || null, usuario?.id ?? null, usuario?.nome ?? null])]
+      );
+    }
+    await conn.commit();
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally {
+    conn.release();
+  }
+  return { ok: true, importados: validas.length, erros, avisos };
+}
+
+export async function listarHorasMensais({ competencia, empresaId } = {}) {
+  await inicializarTabelasEscalaFaturamento();
+  intervaloCompetencia(competencia);
+  const [rows] = await pool.query(
+    `SELECT h.*, c.nome AS cooperado_nome
+       FROM supervisao_horas_mensais h
+       JOIN ra_candidatos c ON c.id = h.candidato_id
+      WHERE h.competencia = ? AND h.empresa_id = ?
+      ORDER BY c.nome, h.atividade`,
+    [competencia, Number(empresaId) || 0]
+  );
+  return rows;
+}
+
+export async function excluirHorasMensais({ competencia, empresaId }) {
+  await inicializarTabelasEscalaFaturamento();
+  intervaloCompetencia(competencia);
+  const [res] = await pool.query(
+    `DELETE FROM supervisao_horas_mensais WHERE competencia = ? AND empresa_id = ?`,
+    [competencia, Number(empresaId) || 0]
+  );
+  return { ok: true, removidos: res.affectedRows };
+}
+
 // ── Clientes com dados na competência (Produtividade e Processos, 2026-12-01) ─────
 // Libera "Gerar planilha" e "Criar processo" só para clientes com jornadas apontadas no App
 // ou plantões na escala na competência; alocação sem nenhum dos dois não gera faturamento.
@@ -1310,7 +1454,14 @@ export async function listarClientesComDados({ competencia }) {
   for (const r of apontamentos) if (r.empresa_id) item(r.empresa_id).jornadas = Number(r.jornadas) || 0;
   for (const r of escalas) if (r.empresa_id) item(r.empresa_id).plantoes = Number(r.plantoes) || 0;
   for (const r of alocados) if (r.empresa_id) item(r.empresa_id).cooperados_alocados = Number(r.cooperados) || 0;
-  return [...porEmpresa.values()].map((c) => ({ ...c, tem_dados: c.jornadas > 0 || c.plantoes > 0 }));
+  const [mensais] = await pool.query(
+    `SELECT empresa_id, COUNT(DISTINCT candidato_id) AS cooperados FROM supervisao_horas_mensais WHERE competencia = ? GROUP BY empresa_id`,
+    [competencia]
+  );
+  for (const r of mensais) if (r.empresa_id) item(r.empresa_id).horas_mensais = Number(r.cooperados) || 0;
+  return [...porEmpresa.values()].map((c) => ({
+    ...c, horas_mensais: c.horas_mensais ?? 0, tem_dados: c.jornadas > 0 || c.plantoes > 0 || (c.horas_mensais ?? 0) > 0,
+  }));
 }
 
 // ── Planilha de Faturamento / Produtividade ─────────────────────────────────
@@ -1385,6 +1536,25 @@ export async function gerarPlanilhaFaturamento({ empresaId, competencia }) {
         : null,
     });
   }
+  // Horas do mês importadas da planilha do cliente: quem não tem alocação ativa aqui também ganha linha
+  const [horasMensais] = await pool.query(
+    `SELECT h.*, c.nome AS cooperado_nome, c.matricula AS matricula_atual
+       FROM supervisao_horas_mensais h
+       JOIN ra_candidatos c ON c.id = h.candidato_id
+      WHERE h.competencia = ? AND h.empresa_id = ?`,
+    [competencia, emp]
+  );
+  for (const h of horasMensais) {
+    if (comAlocacao.has(h.candidato_id)) continue;
+    comAlocacao.add(h.candidato_id);
+    alocacoes.push({
+      id: -Number(h.candidato_id), sem_alocacao: true,
+      candidato_id: h.candidato_id, empresa_id: emp, vaga_id: null, unidade_id: null,
+      data_inicio: null, data_fim: null, nome: h.cooperado_nome, matricula: h.matricula_atual || h.matricula,
+      cargo: String(h.atividade || '').replace(/^\s*COBERTURA\s*-\s*/i, ''), tipo_escala: null, nome_unidade: null, vaga_params: null,
+    });
+  }
+
   alocacoes.sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
 
   const candIds = [...new Set(alocacoes.map((a) => a.candidato_id))];
@@ -1466,7 +1636,7 @@ export async function gerarPlanilhaFaturamento({ empresaId, competencia }) {
   // Regra de apuração do próprio cliente (ou o padrão do sistema, se ele não tiver uma)
   const regras = await obterRegrasApuracao(emp);
   const resumos = apurarAlocacoes({
-    alocacoes, todasAlocacoes, apontamentos, escalas, complementos,
+    alocacoes, todasAlocacoes, apontamentos, escalas, complementos, horasMensais,
     periodo: per, hoje: dataLocalISO(), empresaId: emp, regras,
   });
 
@@ -1483,7 +1653,7 @@ export async function gerarPlanilhaFaturamento({ empresaId, competencia }) {
   const valoresUsados = new Set();
   const linhas = alocacoes.map((a) => {
     const r = resumos.get(Number(a.id));
-    const diasTrabalhados = r.dias.size;
+    const diasTrabalhados = r.dias.size + r.dias_mensais;
 
     // Valores do cliente entram uma única vez por cooperado (na 1ª linha dele)
     let vc = null;

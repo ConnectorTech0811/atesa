@@ -105,3 +105,34 @@ test('cooperado só com plantão na escala do cliente (cobertura) entra na linha
   assert.equal(r.pl_noturno, 1);
   assert.ok(r.inconsistencias.some((i) => i.tipo === 'escala_sem_alocacao'));
 });
+
+test('horas do mês da planilha do cliente: somam horas, dias, HE 50% e AN na linha da mesma atividade', () => {
+  const a1 = aloc(10, { cargo: 'AUXILIAR DE ENFERMAGEM' });
+  const a2 = aloc(11, { cargo: 'ENFERMEIRO', vaga_id: 6 });
+  const r = apurarAlocacoes({
+    ...base, alocacoes: [a1, a2], todasAlocacoes: [a1, a2], apontamentos: [],
+    horasMensais: [
+      { candidato_id: 1, atividade: 'AUXILIAR DE ENFERMAGEM', dias: 22, total_horas: 175.55, he50_horas: 3.11, an_horas: 153.55 },
+      { candidato_id: 1, atividade: 'COBERTURA - AUXILIAR DE ENFERMAGEM', dias: 2, total_horas: 16.66, he50_horas: 0, an_horas: 0 },
+      { candidato_id: 1, atividade: 'ENFERMEIRA', dias: 1, total_horas: 8, he50_horas: 0, an_horas: 0 },
+    ],
+  });
+  const aux = r.get(10);
+  assert.equal(aux.minutos_trabalhados, Math.round(175.55 * 60) + Math.round(16.66 * 60));
+  assert.equal(aux.dias_mensais, 24);
+  assert.equal(aux.minutos_extra_manual, Math.round(3.11 * 60));
+  assert.equal(aux.minutos_ad_noturno_manual, Math.round(153.55 * 60));
+  assert.equal(aux.inconsistencias.length, 0);
+  assert.equal(r.get(11).minutos_trabalhados, 480);
+  assert.equal(r.get(11).dias_mensais, 1);
+});
+
+test('horas do mês sem alocação ativa viram divergência', () => {
+  const linha = { id: -1, sem_alocacao: true, candidato_id: 1, empresa_id: 100, cargo: 'CUIDADOR' };
+  const r = apurarAlocacoes({
+    ...base, alocacoes: [linha], todasAlocacoes: [], apontamentos: [],
+    horasMensais: [{ candidato_id: 1, atividade: 'CUIDADOR', dias: 15, total_horas: 180, he50_horas: 0, an_horas: 0 }],
+  }).get(-1);
+  assert.equal(r.minutos_trabalhados, 180 * 60);
+  assert.equal(r.inconsistencias[0].tipo, 'escala_sem_alocacao');
+});

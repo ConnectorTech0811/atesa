@@ -56,6 +56,9 @@ import {
   substituirCooperado,
   conferenciaPlantoes,
   importarValoresCliente,
+  importarHorasMensais,
+  listarHorasMensais,
+  excluirHorasMensais,
   listarValoresCliente,
   excluirValoresCliente,
   gerarPlanilhaFaturamento,
@@ -771,6 +774,22 @@ router.get(p3('/faturamento/valores-cliente'), exigirFaturamento, async (req, re
 router.delete(p3('/faturamento/valores-cliente'), exigirFaturamento, async (req, res) => {
   try { res.json(await excluirValoresCliente(req.query)); }
   catch (err) { responderErro(res, err, 'Erro ao excluir valores do cliente.'); }
+});
+
+// Horas do mês enviadas pelo cliente (planilha por cooperado, sem batidas por dia)
+router.post(p3('/faturamento/horas-mensais/importar'), exigirFaturamento, async (req, res) => {
+  try { res.json(await importarHorasMensais(req.body ?? {}, extrairUsuario(req))); }
+  catch (err) { responderErro(res, err, 'Erro ao importar as horas do mês.'); }
+});
+
+router.get(p3('/faturamento/horas-mensais'), exigirFaturamento, async (req, res) => {
+  try { res.json(await listarHorasMensais(req.query)); }
+  catch (err) { responderErro(res, err, 'Erro ao listar as horas do mês.'); }
+});
+
+router.delete(p3('/faturamento/horas-mensais'), exigirFaturamento, async (req, res) => {
+  try { res.json(await excluirHorasMensais(req.query)); }
+  catch (err) { responderErro(res, err, 'Erro ao excluir as horas do mês.'); }
 });
 
 router.get(p3('/faturamento/clientes-com-dados'), exigirFaturamento, async (req, res) => {

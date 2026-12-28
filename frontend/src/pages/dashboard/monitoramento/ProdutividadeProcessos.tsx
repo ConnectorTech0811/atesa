@@ -31,6 +31,8 @@ import {
   sugerirModelo,
 } from '../../../utils/planilhasFaturamento';
 import ProcessoFaturamento from './ProcessoFaturamento';
+import HorasMensaisCliente from './HorasMensaisCliente';
+import { usePermissoes } from '../../../auth/PermissoesContext';
 import PlanilhaValoresFaturamento from './PlanilhaValoresFaturamento';
 
 // Competência padrão: mês anterior (o cliente envia os valores após o fechamento)
@@ -54,6 +56,7 @@ const formatarCelula = (v: unknown) => {
  */
 export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embutido = false }) => {
   const { showToast } = useToast();
+  const { temPermissao } = usePermissoes();
   const [opcoes, setOpcoes] = useState<OpcoesEscala>({ cooperados: [], empresas: [], alocacoes: [], vagas: [] });
   const [empresaId, setEmpresaId] = useState<number | ''>('');
   const [competencia, setCompetencia] = useState(competenciaPadrao);
@@ -231,7 +234,7 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
         : !clienteLiberado ? `${nomeCliente ?? 'Este cliente'} não tem informações na competência ${competenciaBR}.` : '';
   const descreverDados = (c?: ClienteComDados) => {
     if (!c) return 'nenhuma jornada, nenhum plantão e nenhum cooperado alocado';
-    return `${c.jornadas} jornada(s) apontada(s) no App, ${c.plantoes} plantão(ões) na escala, ${c.cooperados_alocados} cooperado(s) alocado(s)`;
+    return `${c.jornadas} jornada(s) apontada(s) no App, ${c.plantoes} plantão(ões) na escala${c.horas_mensais ? `, ${c.horas_mensais} cooperado(s) com horas do mês importadas` : ''}, ${c.cooperados_alocados} cooperado(s) alocado(s)`;
   };
   const totalValores = (k: keyof ValorClienteSalvo) => valoresSalvos.reduce((s, v) => s + (Number(v[k]) || 0), 0);
 
@@ -424,6 +427,15 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
         )}
       </div>
 
+      {/* ── Horas do mês enviadas pelo cliente (sem batidas por dia) ── */}
+      <HorasMensaisCliente
+        competencia={competencia}
+        empresaId={empresaId}
+        nomeCliente={opcoes.empresas.find((e) => e.id === empresaId)?.nome_empresa}
+        podeEditar={temPermissao('monitoramento.faturamento')}
+        onAlterado={() => { setPlanilha(null); carregarDadosClientes(); }}
+      />
+
       {/* ── 2. Planilha de faturamento ── */}
       <div className="monitoramento-table-card">
         <div className="table-card-header">
@@ -518,12 +530,12 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
                         <tbody>
                           {det.map((d, k) => (
                             <tr key={k}>
-                              <td style={{ padding: '3px 12px 3px 0' }}>{formatarDataBR(d.data)}</td>
-                              <td style={{ padding: '3px 12px 3px 0' }}>{d.origem === 'app' ? 'Batidas do App' : 'Plantão marcado como realizado na escala (sem batida)'}</td>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{d.origem === 'planilha_mensal' ? 'Mês' : formatarDataBR(d.data)}</td>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{d.origem === 'app' ? 'Batidas do App' : d.origem === 'planilha_mensal' ? `Horas do mês enviadas pelo cliente (${d.dias ?? 0} dia(s)${d.atividade ? ` · ${d.atividade}` : ''})` : 'Plantão marcado como realizado na escala (sem batida)'}</td>
                               <td style={{ padding: '3px 12px 3px 0' }}>{d.inicio ?? '—'}</td>
                               <td style={{ padding: '3px 12px 3px 0' }}>{d.fim ? `${d.fim}${d.fim_data && d.fim_data !== d.data ? ` (${formatarDataBR(d.fim_data)})` : ''}` : '—'}</td>
                               <td style={{ padding: '3px 12px 3px 0' }}>{(d.minutos / 60).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}</td>
-                              <td style={{ padding: '3px 12px 3px 0' }}>{d.turno === 'diurno' ? 'Diurno' : 'Noturno'}</td>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{d.turno === 'diurno' ? 'Diurno' : d.turno === 'noturno' ? 'Noturno' : '—'}</td>
                               <td style={{ padding: '3px 12px 3px 0' }}>{d.com_escala ? 'Sim' : 'Não'}</td>
                             </tr>
                           ))}
