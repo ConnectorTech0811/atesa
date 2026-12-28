@@ -102,6 +102,9 @@ export function inicializarTabelasEscalaFaturamento() {
           total_horas DECIMAL(8,2) NOT NULL DEFAULT 0,
           he50_horas DECIMAL(8,2) NOT NULL DEFAULT 0,
           an_horas DECIMAL(8,2) NOT NULL DEFAULT 0,
+          nao_exerceu DECIMAL(6,2) NOT NULL DEFAULT 0,
+          folga DECIMAL(6,2) NOT NULL DEFAULT 0,
+          dsr DECIMAL(6,2) NOT NULL DEFAULT 0,
           linha_planilha INT NULL,
           arquivo VARCHAR(200) NULL,
           importado_por_id INT NULL,
@@ -111,6 +114,14 @@ export function inicializarTabelasEscalaFaturamento() {
           INDEX idx_shm_cand (candidato_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
       `);
+      // Colunas novas (GRALAB, 2026-12-28): não exerceu atividade, folga e DSR do mês
+      const [colsHm] = await pool.query(
+        `SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'supervisao_horas_mensais'`
+      );
+      const temHm = new Set(colsHm.map((c) => c.COLUMN_NAME));
+      for (const col of ['nao_exerceu', 'folga', 'dsr']) {
+        if (!temHm.has(col)) await pool.query(`ALTER TABLE supervisao_horas_mensais ADD COLUMN ${col} DECIMAL(6,2) NOT NULL DEFAULT 0 AFTER an_horas`);
+      }
 
       // Vínculo da escala com o que está parametrizado (unidade/local, vaga e atividade)
       for (const col of ['vaga_id INT NULL', 'unidade_id INT NULL', 'atividade VARCHAR(200) NULL']) {
@@ -1350,7 +1361,7 @@ export async function importarHorasMensais({ competencia, empresaId, linhas, arq
       return;
     }
     const valores = {};
-    for (const k of ['dias', 'total_horas', 'he50_horas', 'an_horas']) {
+    for (const k of ['dias', 'total_horas', 'he50_horas', 'an_horas', 'nao_exerceu', 'folga', 'dsr']) {
       const n = numeroOuZero(l[k]);
       if (Number.isNaN(n) || n < 0) {
         erros.push({ linha, matricula: mat, nome: nome || cand.nome, motivo: `Valor inválido em ${k}: "${l[k]}".` });
@@ -1385,10 +1396,10 @@ export async function importarHorasMensais({ competencia, empresaId, linhas, arq
       await conn.query(
         `INSERT INTO supervisao_horas_mensais
            (competencia, empresa_id, candidato_id, matricula, nome, atividade, dias, total_horas, he50_horas, an_horas,
-            linha_planilha, arquivo, importado_por_id, importado_por_nome)
+            nao_exerceu, folga, dsr, linha_planilha, arquivo, importado_por_id, importado_por_nome)
          VALUES ?`,
         [validas.map((v) => [competencia, emp, v.cand.id, v.cand.matricula || null, v.cand.nome, v.atividade, v.dias, v.total_horas,
-          v.he50_horas, v.an_horas, v.linha, String(arquivo || '').slice(0, 200) || null, usuario?.id ?? null, usuario?.nome ?? null])]
+          v.he50_horas, v.an_horas, v.nao_exerceu, v.folga, v.dsr, v.linha, String(arquivo || '').slice(0, 200) || null, usuario?.id ?? null, usuario?.nome ?? null])]
       );
     }
     await conn.commit();
@@ -1708,6 +1719,8 @@ export async function gerarPlanilhaFaturamento({ empresaId, competencia }) {
       dias_dsr: statusPorAlocacao.get(a.id)?.dsr ?? 0,
       dias_folga: statusPorAlocacao.get(a.id)?.folga ?? 0,
       dias_nao_exerceu: statusPorAlocacao.get(a.id)?.nao_exerceu ?? 0,
+      // Folga/DSR/não exerceu da planilha do cliente: só para conferência, não entram no valor (a confirmar com a ATESA)
+      planilha_folga: r.folga_mensal, planilha_dsr: r.dsr_mensal, planilha_nao_exerceu: r.nao_exerceu_mensal,
       dias_licenca: statusPorAlocacao.get(a.id)?.licenca ?? 0,
       inconsistencias: r.inconsistencias,
       avisos: r.avisos,

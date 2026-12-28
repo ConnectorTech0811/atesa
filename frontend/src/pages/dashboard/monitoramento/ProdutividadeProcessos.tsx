@@ -531,7 +531,7 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
                           {det.map((d, k) => (
                             <tr key={k}>
                               <td style={{ padding: '3px 12px 3px 0' }}>{d.origem === 'planilha_mensal' ? 'Mês' : formatarDataBR(d.data)}</td>
-                              <td style={{ padding: '3px 12px 3px 0' }}>{d.origem === 'app' ? 'Batidas do App' : d.origem === 'planilha_mensal' ? `Horas do mês enviadas pelo cliente (${d.dias ?? 0} dia(s)${d.atividade ? ` · ${d.atividade}` : ''})` : 'Plantão marcado como realizado na escala (sem batida)'}</td>
+                              <td style={{ padding: '3px 12px 3px 0' }}>{d.origem === 'app' ? 'Batidas do App' : d.origem === 'planilha_mensal' ? `Horas do mês enviadas pelo cliente (${d.dias ?? 0} dia(s)${d.atividade ? ` · ${d.atividade}` : ''}${d.folga || d.dsr || d.nao_exerceu ? ` · folga ${d.folga ?? 0}, DSR ${d.dsr ?? 0}, não exerceu ${d.nao_exerceu ?? 0} (só conferência)` : ''})` : 'Plantão marcado como realizado na escala (sem batida)'}</td>
                               <td style={{ padding: '3px 12px 3px 0' }}>{d.inicio ?? '—'}</td>
                               <td style={{ padding: '3px 12px 3px 0' }}>{d.fim ? `${d.fim}${d.fim_data && d.fim_data !== d.data ? ` (${formatarDataBR(d.fim_data)})` : ''}` : '—'}</td>
                               <td style={{ padding: '3px 12px 3px 0' }}>{(d.minutos / 60).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}</td>

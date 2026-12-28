@@ -221,7 +221,7 @@ export async function lerPlanilhaValoresCliente(arquivo: File): Promise<{ linhas
 
 // ── Horas do mês enviadas pelo cliente (2026-12-28) ─────────────────────────
 // Planilha com uma linha por cooperado/atividade: dias trabalhados, total de horas, HE 50% e adicional noturno.
-const SINONIMOS_HORAS: Record<'nome' | 'matricula' | 'atividade' | 'competencia' | 'dias' | 'total_horas' | 'he50_horas' | 'an_horas', string[]> = {
+const SINONIMOS_HORAS: Record<'nome' | 'matricula' | 'atividade' | 'competencia' | 'dias' | 'total_horas' | 'he50_horas' | 'an_horas' | 'nao_exerceu' | 'folga' | 'dsr', string[]> = {
   nome: ['NOME', 'COOPERADO', 'NOMEDOCOOPERADO'],
   matricula: ['MATRICULA', 'MAT'],
   atividade: ['ATIVIDADE', 'FUNCAO', 'CARGO'],
@@ -230,6 +230,10 @@ const SINONIMOS_HORAS: Record<'nome' | 'matricula' | 'atividade' | 'competencia'
   total_horas: ['TOTALHORAS', 'TOTALDEHORAS', 'HORAS', 'HORASTRABALHADAS'],
   he50_horas: ['HORAEXCED', 'HORAEXCEDENTE', 'HORAEXCEDENTE', 'HORAEXTRA', 'HE'],
   an_horas: ['ADNOTURNO', 'ADICIONALNOTURNO', 'AN'],
+  // Só para conferência (GRALAB, 2026-12-28)
+  nao_exerceu: ['NAOEXERCEUATIVIDADE', 'NAOEXERCEU'],
+  folga: ['FOLGA', 'FOLGAS'],
+  dsr: ['DSR'],
 };
 
 export interface LeituraHorasMensais {
@@ -276,6 +280,7 @@ export async function lerPlanilhaHorasMensais(arquivo: File): Promise<LeituraHor
       atividade: String(pegar(row, 'atividade')).trim(),
       dias: pegar(row, 'dias'), total_horas: pegar(row, 'total_horas'),
       he50_horas: pegar(row, 'he50_horas'), an_horas: pegar(row, 'an_horas'),
+      nao_exerceu: pegar(row, 'nao_exerceu'), folga: pegar(row, 'folga'), dsr: pegar(row, 'dsr'),
     });
   }
   return { linhas, competencias: [...competencias] };

@@ -53,13 +53,21 @@ export function normalizarAtividade(s) {
     .replace(/^\s*COBERTURA\s*-\s*/, '').replace(/\bENFERMEIRA\b/g, 'ENFERMEIRO').replace(/\s+/g, ' ').trim();
 }
 
+/** Turno pelo início do horário da vaga ("20:00 às 05:00" → noturno). Sem horário legível: diurno. */
+export function turnoDoHorarioVaga(horario) {
+  const m = /(\d{1,2})[:h](\d{2})?/.exec(String(horario ?? ''));
+  if (!m) return 'diurno';
+  const min = Number(m[1]) * 60 + Number(m[2] ?? 0);
+  return min >= 19 * 60 || min < 7 * 60 ? 'noturno' : 'diurno';
+}
+
 function novoResumo() {
   return {
     minutos_apontados: 0, minutos_trabalhados: 0, minutos_previstos: 0, minutos_escala: 0,
     minutos_extra: 0, minutos_falta: 0, minutos_noturnos: 0, minutos_ad_noturno: 0,
     minutos_extra_manual: 0, minutos_extra_100_manual: 0, minutos_ad_noturno_manual: 0, bonificacao_sistema: 0,
     // Totais do mês lançados pela planilha de horas do cliente (sem batidas por dia)
-    dias_mensais: 0,
+    dias_mensais: 0, dsr_mensal: 0, folga_mensal: 0, nao_exerceu_mensal: 0,
     dias: new Set(), pl_diurno: 0, pl_noturno: 0, jornadas: 0,
     // O que entrou na conta, para conferência na planilha (2026-12-01)
     detalhes: [],
@@ -285,10 +293,17 @@ export function apurarAlocacoes({ alocacoes, todasAlocacoes, apontamentos, escal
     r.minutos_trabalhados += minutos;
     r.minutos_extra_manual += Math.round((Number(h.he50_horas) || 0) * 60);
     r.minutos_ad_noturno_manual += Math.round((Number(h.an_horas) || 0) * 60);
-    r.dias_mensais += Number(h.dias) || 0;
+    const dias = Number(h.dias) || 0;
+    r.dias_mensais += dias;
+    // Cada dia trabalhado conta como um plantão (vagas pagas por plantão); o turno vem do horário da vaga
+    if (turnoDoHorarioVaga(doCliente.get(alocId).vaga_params?.horario) === 'noturno') r.pl_noturno += dias; else r.pl_diurno += dias;
+    r.dsr_mensal += Number(h.dsr) || 0;
+    r.folga_mensal += Number(h.folga) || 0;
+    r.nao_exerceu_mensal += Number(h.nao_exerceu) || 0;
     r.detalhes.push({
       data: periodo.inicio, origem: 'planilha_mensal', inicio: null, fim: null, fim_data: null, minutos,
       turno: null, com_escala: false, dias: Number(h.dias) || 0, atividade: h.atividade || null,
+      folga: Number(h.folga) || 0, dsr: Number(h.dsr) || 0, nao_exerceu: Number(h.nao_exerceu) || 0,
     });
     if (doCliente.get(alocId).sem_alocacao) {
       r.inconsistencias.push({

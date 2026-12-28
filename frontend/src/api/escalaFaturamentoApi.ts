@@ -265,6 +265,10 @@ export interface DetalheLinhaFaturamento {
   /** planilha_mensal: dias e atividade informados pelo cliente */
   dias?: number;
   atividade?: string | null;
+  /** planilha_mensal: folga, DSR e não exerceu informados pelo cliente (só conferência) */
+  folga?: number;
+  dsr?: number;
+  nao_exerceu?: number;
   inicio: string | null;
   fim: string | null;
   fim_data: string | null;
@@ -486,6 +490,9 @@ export interface LinhaHorasMensais {
   total_horas: number | string;
   he50_horas: number | string;
   an_horas: number | string;
+  nao_exerceu?: number | string;
+  folga?: number | string;
+  dsr?: number | string;
 }
 
 export interface HorasMensaisSalvas {
@@ -498,6 +505,9 @@ export interface HorasMensaisSalvas {
   total_horas: string;
   he50_horas: string;
   an_horas: string;
+  nao_exerceu?: string;
+  folga?: string;
+  dsr?: string;
   arquivo: string | null;
   importado_por_nome: string | null;
   criado_em: string;

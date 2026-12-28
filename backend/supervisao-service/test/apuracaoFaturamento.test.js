@@ -136,3 +136,22 @@ test('horas do mês sem alocação ativa viram divergência', () => {
   assert.equal(r.minutos_trabalhados, 180 * 60);
   assert.equal(r.inconsistencias[0].tipo, 'escala_sem_alocacao');
 });
+
+test('horas do mês: dias viram plantões pelo turno da vaga e somam folga, DSR e não exerceu', () => {
+  const noturna = aloc(10, { cargo: 'AUXILIAR DE LABORATÓRIO NOTURNO', vaga_params: { horario: '20:00 às 05:00 (seg a sex) / 20:00 às 23:00 (sáb)' } });
+  const diurna = aloc(11, { cargo: 'AUXILIAR DE LABORATÓRIO DIURNO 2', vaga_id: 6, vaga_params: { horario: '11:00 às 20:00' } });
+  const r = apurarAlocacoes({
+    ...base, alocacoes: [noturna, diurna], todasAlocacoes: [noturna, diurna], apontamentos: [],
+    horasMensais: [
+      { candidato_id: 1, atividade: 'AUXILIAR DE LABORATÓRIO NOTURNO', dias: 20, total_horas: 177.97, he50_horas: 2.76, an_horas: 134, nao_exerceu: 2, folga: 5, dsr: 4 },
+      { candidato_id: 1, atividade: 'AUXILIAR DE LABORATÓRIO DIURNO 2', dias: 3, total_horas: 27, he50_horas: 0, an_horas: 0 },
+    ],
+  });
+  const n = r.get(10);
+  assert.equal(n.pl_noturno, 20);
+  assert.equal(n.pl_diurno, 0);
+  assert.equal(n.folga_mensal, 5);
+  assert.equal(n.dsr_mensal, 4);
+  assert.equal(n.nao_exerceu_mensal, 2);
+  assert.equal(r.get(11).pl_diurno, 3);
+});
