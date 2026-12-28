@@ -438,23 +438,41 @@ const Equipe: React.FC = () => {
       {editando && selecionado && (
         <ModalFormulario
           titulo={`Ajustar ${dataBR(editando.data)} — ${selecionado.nome}`}
-          descricao="Horário em HH:MM. Deixe em branco para apagar a marcação. Fim do expediente antes da entrada conta como dia seguinte."
+          descricao="Horário em HH:MM. Deixe em branco para apagar a marcação. Fim do expediente antes da entrada conta como dia seguinte. No Status do dia, escolha “—” para remover o status."
           campos={[
             ...TIPOS_MARCACAO_INTERNA.map((t) => ({
               nome: t, rotulo: ROTULO_MARCACAO_INTERNA[t], placeholder: 'HH:MM', largura: 'metade' as const, numerico: true,
               formatar: mascaraHora,
             })),
+            {
+              nome: 'status', rotulo: 'Status do dia', tipo: 'select' as const,
+              opcoes: (dados?.statusOpcoes ?? []).map((o) => ({ valor: o.valor, rotulo: o.rotulo })),
+            },
             { nome: 'motivo', rotulo: 'Motivo do ajuste', tipo: 'textarea' as const, obrigatorio: true, placeholder: 'Ex.: esqueceu de registrar a entrada' },
           ]}
-          valoresIniciais={Object.fromEntries(TIPOS_MARCACAO_INTERNA.map((t) => [t, editando.marcas[t]?.slice(11, 16) ?? '']))}
+          valoresIniciais={{
+            ...Object.fromEntries(TIPOS_MARCACAO_INTERNA.map((t) => [t, editando.marcas[t]?.slice(11, 16) ?? ''])),
+            status: editando.status?.valor ?? '',
+          }}
           rotuloConfirmar="Salvar ajuste"
           onClose={() => setEditando(null)}
           onConfirmar={async (v) => {
-            await ajustarDiaApontamento(selecionado.id, editando.data, {
-              entrada: v.entrada, saida_almoco: v.saida_almoco, retorno_almoco: v.retorno_almoco, saida: v.saida, motivo: v.motivo,
-            });
+            // Marcações e status são gravados separadamente; só envia o que mudou (cada um entra no histórico).
+            const mudouMarcas = TIPOS_MARCACAO_INTERNA.some((t) => String(v[t] ?? '').trim() !== (editando.marcas[t]?.slice(11, 16) ?? ''));
+            const statusNovo = String(v.status ?? '');
+            const mudouStatus = statusNovo !== (editando.status?.valor ?? '');
+            if (!mudouMarcas && !mudouStatus) throw new Error('Nada foi alterado.');
+            if (mudouMarcas) {
+              await ajustarDiaApontamento(selecionado.id, editando.data, {
+                entrada: v.entrada, saida_almoco: v.saida_almoco, retorno_almoco: v.retorno_almoco, saida: v.saida, motivo: v.motivo,
+              });
+            }
+            if (mudouStatus) {
+              if (statusNovo) await aplicarStatusDiasApontamento(selecionado.id, { datas: [editando.data], status: statusNovo, observacao: String(v.motivo ?? '').trim() });
+              else await removerStatusDiasApontamento(selecionado.id, [editando.data]);
+            }
             setEditando(null);
-            showToast('Marcações ajustadas.', 'success');
+            showToast(mudouMarcas && mudouStatus ? 'Marcações e status ajustados.' : mudouMarcas ? 'Marcações ajustadas.' : 'Status ajustado.', 'success');
             await carregar();
           }}
         />
