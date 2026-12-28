@@ -19,6 +19,7 @@ import {
   listarAlocacoesPorCandidato,
   inserirAlocacao,
   encerrarAlocacao,
+  alterarDataInicioAlocacao,
   obterMetricasRA,
   listarVagasDisponiveis,
   alternarAtivacaoVagaRA,
@@ -782,6 +783,20 @@ router.post('/ra/vagas/:id/alocar', async (req, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ erro: 'Erro ao alocar candidato.' });
+  }
+});
+
+// Corrige a data de início da alocação (mesma permissão de alocar)
+router.patch('/ra/alocacoes/:id/data-inicio', async (req, res) => {
+  const usuario = verificar(req, res, ['beneficios.alocar']);
+  if (!usuario) return;
+  const { dataInicio, motivo } = req.body ?? {};
+  try {
+    res.json(await alterarDataInicioAlocacao(req.params.id, { dataInicio, motivo, usuarioId: usuario.id, usuarioNome: usuario.nome }));
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ erro: e.message });
+    console.error(e);
+    res.status(500).json({ erro: 'Erro ao alterar a data de início.' });
   }
 });
 

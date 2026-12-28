@@ -1101,6 +1101,69 @@ export async function encerrarAlocacao(id, { usuarioId, usuarioNome, dataFim, ob
   }
 }
 
+/**
+ * Corrige a data de início de uma alocação (2026-12-28). Exige motivo, não passa da data de fim e
+ * não mexe em competência já fechada (Supervisão/Faturamento) entre a data antiga e a nova.
+ * Fica na auditoria do cooperado e na observação da alocação.
+ */
+export async function alterarDataInicioAlocacao(id, { dataInicio, motivo, usuarioId, usuarioNome } = {}) {
+  const erro = (status, msg) => Object.assign(new Error(msg), { status });
+  const nova = String(dataInicio ?? '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(nova) || Number.isNaN(new Date(`${nova}T12:00:00`).getTime())) throw erro(400, 'Data de início inválida.');
+  const texto = String(motivo ?? '').trim();
+  if (texto.length < 5) throw erro(400, 'Informe o motivo da alteração (mínimo de 5 caracteres).');
+
+  const [[aloc]] = await pool.query(
+    `SELECT a.id, a.candidato_id, a.empresa_id, DATE_FORMAT(a.data_inicio, '%Y-%m-%d') AS data_inicio,
+            DATE_FORMAT(a.data_fim, '%Y-%m-%d') AS data_fim, a.status, c.nome, pv.cargo, e.nome_empresa
+       FROM ra_alocacoes a
+       JOIN ra_candidatos c ON c.id = a.candidato_id
+       LEFT JOIN parametro_vagas pv ON pv.id = a.vaga_id
+       LEFT JOIN empresas e ON e.id = a.empresa_id
+      WHERE a.id = ?`,
+    [id]
+  );
+  if (!aloc) throw erro(404, 'Alocação não encontrada.');
+  if (aloc.data_inicio === nova) throw erro(400, 'A data informada é a mesma da alocação.');
+  if (aloc.data_fim && nova > aloc.data_fim) throw erro(400, `A data de início não pode ser depois do fim da alocação (${aloc.data_fim.split('-').reverse().join('/')}).`);
+
+  // Competências entre a data antiga e a nova não podem estar fechadas para o cliente
+  const de = [aloc.data_inicio || nova, nova].sort()[0].slice(0, 7);
+  const ate = [aloc.data_inicio || nova, nova].sort()[1].slice(0, 7);
+  const [fechadas] = await pool.query(
+    `SELECT competencia FROM supervisao_fechamentos WHERE empresa_id = ? AND competencia BETWEEN ? AND ? AND etapa <> 'aberto' ORDER BY competencia`,
+    [aloc.empresa_id, de, ate]
+  ).catch((e) => { if (e.code === 'ER_NO_SUCH_TABLE') return [[]]; throw e; });
+  if (fechadas.length) {
+    const lista = fechadas.map((f) => f.competencia.split('-').reverse().join('/')).join(', ');
+    throw erro(409, `A competência ${lista} deste cliente está em fechamento. Reabra o fechamento antes de alterar a data de início.`);
+  }
+
+  const br = (d) => (d ? d.split('-').reverse().join('/') : '—');
+  const descricao = `Data de início alterada de ${br(aloc.data_inicio)} para ${br(nova)} por ${usuarioNome || 'Supervisão'}. Motivo: ${texto}`;
+  const conexao = await pool.getConnection();
+  try {
+    await conexao.beginTransaction();
+    await conexao.query(
+      `UPDATE ra_alocacoes SET data_inicio = ?, observacoes = TRIM(CONCAT(COALESCE(observacoes, ''), ' ', ?)) WHERE id = ?`,
+      [nova, descricao.slice(0, 500), id]
+    );
+    await conexao.query(
+      `INSERT INTO ra_auditoria (candidato_id, tabela, campo, acao, valor_anterior, valor_novo, observacao, usuario_id, usuario_nome)
+       VALUES (?, 'ra_alocacoes', 'data_inicio', 'edicao', ?, ?, ?, ?, ?)`,
+      [aloc.candidato_id, aloc.data_inicio, nova,
+        `Alocação na vaga ${aloc.cargo || '—'} (${aloc.nome_empresa || '—'}): ${descricao}`.slice(0, 1000), usuarioId || null, usuarioNome || null]
+    );
+    await conexao.commit();
+  } catch (e) {
+    await conexao.rollback();
+    throw e;
+  } finally {
+    conexao.release();
+  }
+  return { ok: true, dataInicio: nova };
+}
+
 // ── Dashboard / métricas ─────────────────────────────────────────────────────
 
 export async function obterMetricasRA() {

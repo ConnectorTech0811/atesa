@@ -309,6 +309,11 @@ export function alocarCandidato(vagaId: number, dados: {
   return apiPost(`/ra/vagas/${vagaId}/alocar`, dados);
 }
 
+/** Corrige a data de início da alocação (motivo obrigatório; fica na auditoria do cooperado). */
+export function alterarDataInicioAlocacao(alocacaoId: number, dados: { dataInicio: string; motivo: string }): Promise<{ ok: boolean; dataInicio: string }> {
+  return apiPatch(`/ra/alocacoes/${alocacaoId}/data-inicio`, dados);
+}
+
 export function encerrarAlocacao(alocacaoId: number, dados: { dataFim?: string; observacoes?: string }): Promise<{ ok: boolean }> {
   return apiPatch(`/ra/alocacoes/${alocacaoId}/encerrar`, dados);
 }

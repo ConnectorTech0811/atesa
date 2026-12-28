@@ -10,7 +10,7 @@ import {
   Candidato, Alocacao, VagaRA, MetricasRA,
   listarCandidatos, obterCandidato,
   listarVagasRA, listarAlocacoesPorVaga,
-  alocarCandidato, encerrarAlocacao, buscarCandidatos,
+  alocarCandidato, encerrarAlocacao, alterarDataInicioAlocacao, buscarCandidatos,
   obterMetricasRA,
 } from '../../api/raApi';
 import {
@@ -468,6 +468,13 @@ const Beneficios: React.FC = () => {
   const [motivoEncerrar, setMotivoEncerrar] = useState('');
   const [encerrando, setEncerrando] = useState(false);
 
+  // Modal Editar data de início (2026-12-28)
+  const [alocacaoEditandoInicio, setAlocacaoEditandoInicio] = useState<Alocacao | null>(null);
+  const [novaDataInicio, setNovaDataInicio] = useState('');
+  const [motivoDataInicio, setMotivoDataInicio] = useState('');
+  const [salvandoDataInicio, setSalvandoDataInicio] = useState(false);
+  const [erroDataInicio, setErroDataInicio] = useState('');
+
   // ── Documentos pendentes (dashboard) ──────────────────────────────────────
   const [docsPendentes, setDocsPendentes] = useState(0);
 
@@ -646,6 +653,24 @@ const Beneficios: React.FC = () => {
       showToast(e?.message ?? 'Erro ao encerrar alocação.', 'error');
     } finally {
       setEncerrando(false);
+    }
+  };
+
+  const handleSalvarDataInicio = async () => {
+    if (!alocacaoEditandoInicio) return;
+    if (!novaDataInicio) { setErroDataInicio('Informe a nova data de início.'); return; }
+    if (motivoDataInicio.trim().length < 5) { setErroDataInicio('Informe o motivo (mínimo de 5 caracteres).'); return; }
+    setSalvandoDataInicio(true);
+    setErroDataInicio('');
+    try {
+      await alterarDataInicioAlocacao(alocacaoEditandoInicio.id, { dataInicio: novaDataInicio, motivo: motivoDataInicio.trim() });
+      setAlocacaoEditandoInicio(null);
+      showToast('Data de início alterada.', 'success');
+      if (vagaSel) setAlocacoesVaga(await listarAlocacoesPorVaga(vagaSel.id));
+    } catch (e) {
+      setErroDataInicio(e instanceof Error ? e.message : 'Erro ao alterar a data de início.');
+    } finally {
+      setSalvandoDataInicio(false);
     }
   };
 
@@ -1650,7 +1675,22 @@ const Beneficios: React.FC = () => {
                                 <td style={{ ...tdStyle, maxWidth: 160, fontSize: 12, color: '#666' }}>
                                   {aloc.observacoes || '—'}
                                 </td>
-                                <td style={tdStyle}>
+                                <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
+                                  {temPermissao('beneficios.alocar') && (
+                                    <button
+                                      className="btn-secundario"
+                                      style={{ fontSize: 11, padding: '3px 8px', marginRight: 6 }}
+                                      title="Corrigir a data de início desta alocação"
+                                      onClick={() => {
+                                        setAlocacaoEditandoInicio(aloc);
+                                        setNovaDataInicio(String(aloc.data_inicio ?? '').slice(0, 10));
+                                        setMotivoDataInicio('');
+                                        setErroDataInicio('');
+                                      }}
+                                    >
+                                      Editar início
+                                    </button>
+                                  )}
                                   {ativa && temPermissao('beneficios.encerrar_alocacao') && (
                                     <button
                                       className="btn-secundario"
@@ -2176,6 +2216,36 @@ const Beneficios: React.FC = () => {
       )}
 
       {/* ── Modal: Encerrar alocação ──────────────────────────────────────── */}
+      {alocacaoEditandoInicio && (
+        <div
+          onClick={() => setAlocacaoEditandoInicio(null)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+        >
+          <div onClick={(e) => e.stopPropagation()} className="modal-form" style={{ maxWidth: 440, width: '100%', background: '#fff', borderRadius: 12, padding: 24, boxShadow: '0 8px 30px rgba(0,0,0,0.15)' }}>
+            <h2 style={{ margin: '0 0 12px', fontSize: 17, fontWeight: 800 }}>Editar data de início</h2>
+            <p style={{ fontSize: 13, color: '#555', marginBottom: 16 }}>
+              Alocação de <strong>{alocacaoEditandoInicio.candidato_nome}</strong>, hoje com início em <strong>{formatarDataBR(alocacaoEditandoInicio.data_inicio)}</strong>.
+              A alteração fica no histórico do cooperado. Competência em fechamento precisa ser reaberta antes.
+            </p>
+            <div className="form-field" style={{ marginBottom: 12 }}>
+              <label>Nova data de início</label>
+              <input className="form-input" type="date" value={novaDataInicio} onChange={(e) => setNovaDataInicio(e.target.value)} />
+            </div>
+            <div className="form-field" style={{ marginBottom: 12 }}>
+              <label>Motivo da alteração *</label>
+              <input className="form-input" value={motivoDataInicio} maxLength={300} onChange={(e) => setMotivoDataInicio(e.target.value)} placeholder="Ex.: data lançada errada; começou antes" />
+            </div>
+            {erroDataInicio && <p style={{ color: '#c62828', fontSize: 13, margin: '0 0 12px' }}>{erroDataInicio}</p>}
+            <div className="modal-acoes" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <IonButton shape="round" fill="outline" onClick={() => setAlocacaoEditandoInicio(null)}>Cancelar</IonButton>
+              <IonButton shape="round" onClick={handleSalvarDataInicio} disabled={salvandoDataInicio}>
+                {salvandoDataInicio ? 'Salvando...' : 'Salvar data'}
+              </IonButton>
+            </div>
+          </div>
+        </div>
+      )}
+
       {alocacaoEncerrando && (
         <div
           onClick={() => setAlocacaoEncerrando(null)}
