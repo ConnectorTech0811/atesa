@@ -1323,6 +1323,18 @@ export async function importarHorasMensais({ competencia, empresaId, linhas, arq
     const mat = normalizarMatricula(l.matricula);
     const nome = String(l.nome || '').trim();
     let cand = mat ? porMatricula.get(mat) : null;
+    // Matrícula de outra pessoa (primeiro nome diferente): procura pelo nome; sem achar, não importa
+    const primeiro = (x) => normalizarNome(x).split(' ')[0] || '';
+    if (cand && nome && primeiro(nome) !== primeiro(cand.nome)) {
+      const pn = porNome.get(normalizarNome(nome));
+      if (pn && pn.id !== cand.id) {
+        avisos.push({ linha, matricula: mat, nome, motivo: `A matrícula ${mat} pertence a ${cand.nome} no sistema; identificado pelo nome (cadastro com matrícula ${pn.matricula || 'vazia'}).` });
+        cand = pn;
+      } else {
+        erros.push({ linha, matricula: mat, nome, motivo: `A matrícula ${mat} pertence a ${cand.nome} no sistema e o nome da planilha não foi encontrado. Corrija o cadastro ou a planilha.` });
+        return;
+      }
+    }
     if (!cand && nome) {
       const pn = porNome.get(normalizarNome(nome));
       if (pn) {
