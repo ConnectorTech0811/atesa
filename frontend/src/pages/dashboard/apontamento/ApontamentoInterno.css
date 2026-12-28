@@ -1,0 +1,37 @@
+/* Apontamento interno: layout da Equipe (ajustes) e tabela do mês */
+
+.apontamento-equipe-grid {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .apontamento-equipe-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.apontamento-cartoes {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin: 16px 16px 16px;
+}
+
+.apontamento-cartoes .metric-card-value { font-size: 26px; }
+
+.apontamento-tabela-mes { font-size: 12.5px; }
+
+.apontamento-tabela-mes th {
+  padding: 10px 8px;
+  font-size: 11px;
+  white-space: normal;
+  line-height: 1.25;
+  vertical-align: bottom;
+}
+
+.apontamento-tabela-mes td {
+  padding: 8px;
+  white-space: nowrap;
+}
+
+.apontamento-tabela-mes td.apontamento-obs { white-space: normal; }

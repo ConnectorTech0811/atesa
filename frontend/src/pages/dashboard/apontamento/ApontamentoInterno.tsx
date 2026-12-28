@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import '../monitoramento/Monitoramento.css';
+import './ApontamentoInterno.css';
 import { useToast } from '../../../components/ToastContext';
 import ModalFormulario from '../financeiro/ModalFormulario';
 import {
@@ -68,19 +69,19 @@ const TabelaMes: React.FC<{
 
   return (
     <>
-      <div className="monitoramento-cards-grid" style={{ marginBottom: 16 }}>
+      <div className="monitoramento-cards-grid apontamento-cartoes">
         <Cartao cor="card-blue" titulo="Dias com registro" valor={comRegistro.length} sub="no mês" />
         <Cartao cor="card-green" titulo="Horas trabalhadas" valor={formatarMinutos(totalMes)} sub={`Previsto por dia: ${formatarMinutos(mes.previstoMin)}`} />
         <Cartao cor={saldoMes < 0 ? 'card-red' : 'card-indigo'} titulo="Saldo do mês" valor={formatarMinutos(saldoMes)} sub="dias completos × horário do cadastro" />
         <Cartao cor={incompletos.length ? 'card-amber' : 'card-green'} titulo="Incompletos" valor={incompletos.length} sub="entrada sem fim do expediente" />
       </div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+      <div style={{ display: 'flex', gap: 8, margin: '0 16px 12px', flexWrap: 'wrap' }}>
         {([['todos', 'Todos'], ['registro', 'Com registro'], ['incompletos', 'Incompletos']] as const).map(([id, rotulo]) => (
           <button key={id} type="button" className={filtro === id ? 'btn-primary-filter' : 'btn-secondary-filter'} onClick={() => setFiltro(id)}>{rotulo}</button>
         ))}
       </div>
       {comSelecao && marcados.size > 0 && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '10px 12px', margin: '0 0 12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '10px 12px', margin: '0 16px 12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10 }}>
           <strong style={{ fontSize: 13, color: '#1e3a8a' }}>{marcados.size} dia(s) · {mes.usuario.nome}</strong>
           <select className="form-input" style={{ width: 280 }} value={statusEscolhido} onChange={(e) => setStatusEscolhido(e.target.value)}>
             <option value="">Status do ajuste...</option>
@@ -93,7 +94,7 @@ const TabelaMes: React.FC<{
         </div>
       )}
       <div className="table-responsive">
-        <table className="monitoramento-table" style={{ fontSize: 13 }}>
+        <table className="monitoramento-table apontamento-tabela-mes">
           <thead>
             <tr>
               {comSelecao && (
@@ -104,7 +105,7 @@ const TabelaMes: React.FC<{
               )}
               <th>Data</th><th>Dia</th>
               {TIPOS_MARCACAO_INTERNA.map((t) => <th key={t}>{ROTULO_MARCACAO_INTERNA[t]}</th>)}
-              <th>Total</th><th>Saldo</th><th>Situação</th><th>Observação</th>{onEditar && <th />}
+              <th>Total</th><th>Saldo</th><th>Status</th><th>Situação</th><th>Observação</th>{onEditar && <th />}
             </tr>
           </thead>
           <tbody>
@@ -118,17 +119,17 @@ const TabelaMes: React.FC<{
                 <td style={{ color: d.saldoMin == null ? undefined : d.saldoMin < 0 ? '#b91c1c' : d.saldoMin > 0 ? '#15803d' : undefined, fontWeight: 600 }}>
                   {formatarMinutos(d.saldoMin)}
                 </td>
+                <td title={d.status ? [d.status.observacao, d.status.autor_nome].filter(Boolean).join(' — ') || undefined : undefined}>
+                  {d.status ? (
+                    <span className="badge-status badge-em-atividade"><span className="badge-status-dot" />{d.status.rotulo}</span>
+                  ) : '—'}
+                </td>
                 <td>
-                  {d.status && (
-                    <span className="badge-status badge-em-atividade" title={[d.status.observacao, d.status.autor_nome].filter(Boolean).join(' — ') || undefined} style={{ marginRight: 4 }}>
-                      <span className="badge-status-dot" />{d.status.rotulo}
-                    </span>
-                  )}
-                  {d.status && !Object.keys(d.marcas).length ? null : d.incompleto ? <span className="badge-status badge-pendente"><span className="badge-status-dot" />Incompleto</span>
+                  {d.incompleto ? <span className="badge-status badge-pendente"><span className="badge-status-dot" />Incompleto</span>
                     : d.ajustado ? <span className="badge-status badge-pendente"><span className="badge-status-dot" />Horário ajustado</span>
                       : Object.keys(d.marcas).length ? <span className="badge-status badge-ativo"><span className="badge-status-dot" />Normal</span> : '—'}
                 </td>
-                <td style={{ maxWidth: 260 }} title={d.observacao ? `${d.observacao.motivo} — ${d.observacao.autor_nome ?? ''}` : undefined}>
+                <td className="apontamento-obs" style={{ maxWidth: 220 }} title={d.observacao ? `${d.observacao.motivo} — ${d.observacao.autor_nome ?? ''}` : undefined}>
                   {d.observacao ? <>{d.observacao.motivo}<div style={{ fontSize: 11, color: '#64748b' }}>{d.observacao.autor_nome}</div></> : '—'}
                 </td>
                 {onEditar && (
@@ -138,7 +139,7 @@ const TabelaMes: React.FC<{
                 )}
               </tr>
             ))}
-            {!dias.length && <tr><td colSpan={(onEditar ? 11 : 10) + (comSelecao ? 1 : 0)} style={{ textAlign: 'center', color: '#64748b' }}>Nenhum dia neste filtro.</td></tr>}
+            {!dias.length && <tr><td colSpan={(onEditar ? 12 : 11) + (comSelecao ? 1 : 0)} style={{ textAlign: 'center', color: '#64748b' }}>Nenhum dia neste filtro.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -205,7 +206,7 @@ const MarcarPonto: React.FC<{ contexto: ContextoApontamentoInterno; onMarcado: (
   const marcasFeitas = jornada ? TIPOS_MARCACAO_INTERNA.filter((t) => jornada.marcas[t]) : [];
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(320px, 460px) 1fr', gap: 20, alignItems: 'start' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(320px, 460px) minmax(0, 1fr)', gap: 20, alignItems: 'start' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ background: '#556b2f', borderRadius: 16, padding: '18px 22px', color: '#fff' }}>
           <div style={{ fontSize: 14, opacity: 0.9, textTransform: 'capitalize' }}>{dataExtenso}</div>
@@ -353,7 +354,7 @@ const Equipe: React.FC = () => {
   }
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: 20, alignItems: 'start' }}>
+    <div className="apontamento-equipe-grid">
       <div className="monitoramento-table-card" style={{ padding: 14 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
           <strong>Cooperados internos</strong><span style={{ fontSize: 12, color: '#64748b' }}>{membros.length}</span>
@@ -379,7 +380,7 @@ const Equipe: React.FC = () => {
         </div>
       </div>
 
-      <div>
+      <div style={{ minWidth: 0 }}>
         {selecionado && (
           <div className="monitoramento-table-card">
             <div className="table-card-header" style={{ alignItems: 'center' }}>
