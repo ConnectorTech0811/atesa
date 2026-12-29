@@ -795,9 +795,23 @@ export interface VagaValoresReferencia {
   horario: string | null;
 }
 
+export interface CabecalhoPlanilhaValores {
+  razao_social: string;
+  cnpj: string | null;
+  endereco: string | null;
+  emails: string[];
+  vencimento: string | null;
+  repasse: string | null;
+  processo: string | null;
+  supervisor: string | null;
+  comercial: string | null;
+}
+
 export interface ReferenciasValoresFaturamento {
   empresa_id: number;
   uf: string | null;
+  /** Dados do cliente e do processo para o cabeçalho da planilha (layout ATESA). */
+  cabecalho?: CabecalhoPlanilhaValores;
   unidades: { id: number; nome_unidade: string; taxa_servico: string | null; taxa_adm_percentual: number | null }[];
   vagas: VagaValoresReferencia[];
   /** Percentuais (14 = 14%). */
@@ -811,6 +825,6 @@ export interface ReferenciasValoresFaturamento {
   salario_minimo: number;
 }
 
-export function obterReferenciasValoresFaturamento(empresaId: number): Promise<ReferenciasValoresFaturamento> {
-  return apiGet<ReferenciasValoresFaturamento>(`/supervisao/faturamento/valores-referencia${buildQuery({ empresaId })}`);
+export function obterReferenciasValoresFaturamento(empresaId: number, competencia?: string): Promise<ReferenciasValoresFaturamento> {
+  return apiGet<ReferenciasValoresFaturamento>(`/supervisao/faturamento/valores-referencia${buildQuery({ empresaId, competencia })}`);
 }

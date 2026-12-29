@@ -115,6 +115,9 @@ export interface LinhaValores {
   unidade: 'plantão' | 'dia' | 'mês' | 'hora' | '';
   quantidade: number;
   valor_unitario: number;
+  /** Insalubridade e ad. noturno por unidade (R$), para o layout da planilha. */
+  insalubridade_unitaria: number;
+  ad_noturno_unitario: number;
   valor_hora: number;
   remuneracao: number;
   insalubridade: number;
@@ -141,7 +144,7 @@ export interface LinhaValores {
 }
 
 const ZERO = {
-  unidade: '' as const, quantidade: 0, valor_unitario: 0, valor_hora: 0, remuneracao: 0, insalubridade: 0, periculosidade: 0,
+  unidade: '' as const, quantidade: 0, valor_unitario: 0, insalubridade_unitaria: 0, ad_noturno_unitario: 0, valor_hora: 0, remuneracao: 0, insalubridade: 0, periculosidade: 0,
   ad_noturno: 0, hora_excedente: 0, hora_excedente_100: 0, dsr_folga: 0, vr: 0, vt: 0, ajuda_custo: 0, total_cooperado: 0, servicos_prestados: 0, prov_dar: 0,
   taxa_adm_percentual: null, taxa_adm: 0, nf: 0, ret_ir: 0, ret_pis: 0, ret_cofins: 0, ret_iss: 0, fatura: 0,
 };
@@ -276,6 +279,8 @@ export function calcularLinhaValores(l: LinhaFaturamento, vaga: VagaValoresRefer
   return {
     linha: l, vaga, pendencias, unidade, quantidade,
     valor_unitario: r2(salario),
+    insalubridade_unitaria: r2(insalUnit),
+    ad_noturno_unitario: vaga.adicional_noturno ? r2(anInformado ?? 0) : 0,
     valor_hora: r2(valorHora),
     remuneracao: r2(remuneracao),
     insalubridade: r2(insalubridade),

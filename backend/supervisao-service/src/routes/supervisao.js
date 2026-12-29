@@ -845,7 +845,7 @@ const pRegras = (sub = '') => [...p3(`/regras-apuracao${sub}`), ...p3(`/faturame
 // Modelo da planilha de faturamento vinculado ao cliente
 // Referências de valores (Parâmetro, taxa de serviço, ISS, alíquotas) da planilha de valores
 router.get(p3('/faturamento/valores-referencia'), exigirFaturamento, async (req, res) => {
-  try { res.json(await obterReferenciasValores(req.query.empresaId)); }
+  try { res.json(await obterReferenciasValores(req.query.empresaId, req.query.competencia || null)); }
   catch (err) { responderErro(res, err, 'Erro ao carregar os valores de referência do cliente.'); }
 });
 

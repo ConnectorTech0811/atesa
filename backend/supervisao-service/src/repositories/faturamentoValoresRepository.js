@@ -55,14 +55,17 @@ async function ultimaAliquotaIss(empresaId) {
 
 const emReais = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
 
-export async function obterReferenciasValores(empresaId) {
+export async function obterReferenciasValores(empresaId, competencia = null) {
   const emp = Number(empresaId);
   if (!emp) throw erro400('Selecione o cliente.');
-  const [[empresa]] = await pool.query(`SELECT id, nome_empresa, uf FROM empresas WHERE id = ?`, [emp]);
+  const [[empresa]] = await pool.query(
+    `SELECT id, nome_empresa, uf, cnpj, rua, numero, complemento, bairro, cidade, cep, email_empresa, supervisor, executivo_nome
+       FROM empresas WHERE id = ?`, [emp]);
   if (!empresa) throw Object.assign(new Error('Cliente não encontrado.'), { status: 404 });
 
   const [unidades] = await pool.query(
-    `SELECT id, nome_unidade, taxa_servico FROM parametro_unidades WHERE empresa_id = ? ORDER BY nome_unidade`,
+    `SELECT id, nome_unidade, taxa_servico, vencimento, repasse_cooperado, resp_adm_email, resp_comercial_email
+       FROM parametro_unidades WHERE empresa_id = ? ORDER BY nome_unidade`,
     [emp]
   );
   const [vagas] = await pool.query(
@@ -89,9 +92,44 @@ export async function obterReferenciasValores(empresaId) {
     iss = { percentual: emPercentual(ps.get(ISS_POR_UF[uf])), origem: 'estado', retido: true, uf };
   }
 
+  // Cabeçalho da planilha de valores (layout ATESA, 2026-12-29): dados do cliente e do processo da competência
+  let processo = null;
+  if (/^\d{4}-\d{2}$/.test(String(competencia || ''))) {
+    try {
+      const [[pr]] = await pool.query(
+        `SELECT codigo FROM faturamento_processos WHERE empresa_id = ? AND competencia = ? AND status <> 'cancelado' ORDER BY id DESC LIMIT 1`,
+        [emp, competencia]
+      );
+      processo = pr?.codigo ?? null;
+    } catch (e) {
+      if (e.code !== 'ER_NO_SUCH_TABLE' && e.code !== 'ER_BAD_FIELD_ERROR') throw e;
+    }
+  }
+  const texto = (v) => (v === null || v === undefined ? '' : String(v).trim());
+  const endereco = [
+    [texto(empresa.rua), texto(empresa.numero)].filter(Boolean).join(', '),
+    texto(empresa.complemento), texto(empresa.bairro),
+    [texto(empresa.cidade), texto(empresa.uf)].filter(Boolean).join(' - '),
+    texto(empresa.cep) ? `CEP: ${texto(empresa.cep)}` : '',
+  ].filter(Boolean).join(' - ');
+  const emails = [...new Set(unidades.flatMap((u) => [u.resp_adm_email, u.resp_comercial_email])
+    .flatMap((e) => texto(e).split(/[;,\s]+/)).filter((e) => e.includes('@')))];
+  const primeira = unidades.find((u) => texto(u.vencimento) || texto(u.repasse_cooperado)) || unidades[0] || {};
+
   return {
     empresa_id: emp,
     uf: uf || null,
+    cabecalho: {
+      razao_social: texto(empresa.nome_empresa),
+      cnpj: texto(empresa.cnpj) || null,
+      endereco: endereco || null,
+      emails: emails.length ? emails : (texto(empresa.email_empresa) ? [texto(empresa.email_empresa)] : []),
+      vencimento: texto(primeira.vencimento) || null,
+      repasse: texto(primeira.repasse_cooperado) || null,
+      processo,
+      supervisor: texto(empresa.supervisor).replace(/^supervisora?\s+/i, '') || null,
+      comercial: texto(empresa.executivo_nome) || null,
+    },
     unidades: unidades.map((u) => ({
       id: u.id, nome_unidade: u.nome_unidade, taxa_servico: u.taxa_servico,
       taxa_adm_percentual: percentualDoTexto(u.taxa_servico),

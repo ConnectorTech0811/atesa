@@ -8,11 +8,11 @@ import {
 } from '../../../api/escalaFaturamentoApi';
 import {
   COLUNAS_VALORES,
-  baixarPlanilhaValores,
   calcularPlanilhaValores,
   parametrosDasReferencias,
   totaisValores,
 } from '../../../utils/planilhaValoresFaturamento';
+import { baixarPlanilhaValoresLayoutAtesa } from '../../../utils/planilhaValoresLayoutAtesa';
 
 interface Props {
   empresaId: number | '';
@@ -76,7 +76,12 @@ export const PlanilhaValoresFaturamento: React.FC<Props> = ({ empresaId, planilh
     if (!params || !planilha) return;
     setBaixando(true);
     try {
-      await baixarPlanilhaValores({ empresa: planilha.empresa.nome, competencia: planilha.competencia, linhas, p: params });
+      // Layout padrão da ATESA (cabeçalho do cliente, rubricas e quadros de serviços/custas/impostos), 2026-12-29
+      const [mm, aaaa] = planilha.competencia.includes('/') ? planilha.competencia.split('/') : planilha.competencia.split('-').reverse();
+      const comCabecalho = await obterReferenciasValoresFaturamento(Number(empresaId), `${aaaa}-${mm.padStart(2, '0')}`).catch(() => ref);
+      await baixarPlanilhaValoresLayoutAtesa({
+        empresa: planilha.empresa.nome, competencia: planilha.competencia, linhas, p: params, cabecalho: comCabecalho?.cabecalho ?? null,
+      });
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao gerar o arquivo .xlsx.', 'error');
     } finally {
