@@ -27,6 +27,12 @@ servidor.use('/.well-known/acme-challenge', express.static(path.join(acme, '.wel
 
 servidor.use(api);
 
+// app.<cooperativa>.com.br abre direto no App do Cooperado (2026-12-28); sistema.<...> segue no login.
+servidor.get('/', (req, res, next) => {
+  if (/^app\./i.test(req.hostname || '')) return res.redirect(302, '/cooperado/app');
+  next();
+});
+
 servidor.use(express.static(dist, {
   index: false,
   setHeaders(res, arquivo) {
