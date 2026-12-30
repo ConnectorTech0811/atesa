@@ -51,6 +51,9 @@ export const PERFIS = {
     indicativoFormaPagamento: '  ', tipoCreditoPadrao: '30',
     convenio: { max: 20, formato: /^0033\d{16}$/, dica: 'Convênio de folha com 20 dígitos: 0033 + agência (4) + número do convênio (12, com zeros à esquerda).' },
     poupanca: true, dvAgenciaFavorecido: () => ' ',
+    // Homologação Santander (2026-12-30): densidade do arquivo (167–171) = 00000 e
+    // "data real do pagamento" do segmento A (155–162) preenchida com a data do pagamento.
+    densidade: '00000', dataRealNoSegmentoA: true,
   },
   '748': {
     banco: '748', nomeBanco: 'SICREDI', rotulo: 'Sicredi (Pagamentos CNAB 240)',
@@ -165,7 +168,7 @@ export function gerarRemessa({ banco, lote, itens, conta, dataPagamento, nsa = 1
 
   const linhas = [linha([
     perfil.banco, '0000', '0', brancos(9), '2', cnpj, ...empresa, nome, alfa(perfil.nomeBanco, 30), brancos(10),
-    '1', dataGer, horaGer, num(nsa, 6), perfil.layoutArquivo, '01600', brancos(20), brancos(20), brancos(29),
+    '1', dataGer, horaGer, num(nsa, 6), perfil.layoutArquivo, perfil.densidade ?? '01600', brancos(20), brancos(20), brancos(29),
   ])];
 
   let nLote = 0;
@@ -193,7 +196,7 @@ export function gerarRemessa({ banco, lote, itens, conta, dataPagamento, nsa = 1
       linhas.push(linha([
         perfil.banco, cl, '3', num(reg, 5), 'A', '0', '00', camara, ...contaFav, alfa(f.titular_nome, 30),
         alfa(seuNumero(lote.id, i.item_id), 20), dataDDMMAAAA(dataPagamento), 'BRL', zeros(15), centavos(i.valor, 15),
-        brancos(20), zeros(8), zeros(15), brancos(40), brancos(2),
+        brancos(20), perfil.dataRealNoSegmentoA ? dataDDMMAAAA(dataPagamento) : zeros(8), zeros(15), brancos(40), brancos(2),
         modalidade === 'ted' ? '00010' : brancos(5), // finalidade TED: crédito em conta
         modalidade === 'ted' ? (f.tipo_conta === 'poupanca' ? 'PP' : 'CC') : brancos(2),
         brancos(3), '0', brancos(10),

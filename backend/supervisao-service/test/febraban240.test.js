@@ -50,6 +50,9 @@ test('Santander: crédito em conta (folha 30), TED (fornecedores 20) e convênio
   }));
   assert.equal(l[1].slice(8, 16), 'C3001031');
   assert.equal(l[2].slice(23, 43), '01682 0000010052656 ');
+  // Críticas da homologação Santander (2026-12-30): densidade 00000 e data real do pagamento preenchida
+  assert.equal(l[0].slice(166, 171), '00000');
+  assert.equal(l[2].slice(154, 162), '03122026');
   // TED (manual Pagamento a Fornecedores V11.7): tipo 20, forma 41, câmara 018, finalidade 00010
   const ted = linhas(gerarRemessa({
     banco: '033', lote: { id: 2, modalidade: 'ted' }, itens: [{ item_id: 1, valor: 100, favorecido: fav({ codigo_banco: '237', agencia: '1234', conta: '55555', digito: '1' }) }],

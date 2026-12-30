@@ -168,8 +168,10 @@ export const FilaPagamentos: React.FC<Props> = ({ podeExcecao, abasVisiveis, onI
           ...(info?.usaAgenciaDv ? [{ nome: 'agenciaDv', rotulo: 'Dígito da agência (se houver)', largura: 'metade' } as const] : []),
           { nome: 'conta', rotulo: 'Conta (sem o dígito)', obrigatorio: true, numerico: true, formatar: soDigitos(itau ? 6 : 12), largura: 'metade' },
           { nome: 'dac', rotulo: 'Dígito da conta', obrigatorio: true, largura: 'metade' },
-          ...(codigo === '033' ? [] : [{ nome: 'tipoPagamento', rotulo: 'Tipo de pagamento — crédito em conta', tipo: 'select', obrigatorio: true, largura: 'metade', opcoes: opcoesTipo,
-            ajuda: itau ? 'Salários (30) só vale para crédito em conta no Itaú.' : 'Confirme com o banco o tipo contratado.' } as const]),
+          // Santander também escolhe (2026-12-29): convênio de Folha = 30; de Fornecedores = 20
+          { nome: 'tipoPagamento', rotulo: 'Tipo de pagamento — crédito em conta', tipo: 'select', obrigatorio: true, largura: 'metade', opcoes: opcoesTipo,
+            ajuda: itau ? 'Salários (30) só vale para crédito em conta no Itaú.'
+              : codigo === '033' ? 'Convênio de Folha de Pagamento: 30. Convênio de Fornecedores: 20.' : 'Confirme com o banco o tipo contratado.' } as const,
           ...(temTed ? [{ nome: 'tipoPagamentoOutros', rotulo: 'Tipo de pagamento — TED/PIX', tipo: 'select', largura: 'metade',
             opcoes: opcoesTipo.filter((o) => o.valor !== '30'), ajuda: 'Padrão: 20 — Fornecedores.' } as const] : []),
           ...(temTed ? [{ nome: 'tarifaTed', rotulo: 'Tarifa de TED cobrada do cooperado (R$)', largura: 'metade', placeholder: '12,00',

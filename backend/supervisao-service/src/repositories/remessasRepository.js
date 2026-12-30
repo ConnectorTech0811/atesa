@@ -77,7 +77,7 @@ export async function salvarContaPagadora(banco, d = {}, usuario) {
   const nsa = d.nsa === undefined || d.nsa === '' ? null : Number(so(d.nsa, 6));
   const c = {
     cnpj: so(d.cnpj, 14), razao_social: texto(d.razaoSocial, 100), agencia: so(d.agencia, 5), conta: so(d.conta, 12),
-    dac: String(d.dac ?? '').trim().toUpperCase().slice(0, 2), tipo_pagamento: String(d.tipoPagamento || (b === '341' ? '30' : '20')),
+    dac: String(d.dac ?? '').trim().toUpperCase().slice(0, 2), tipo_pagamento: String(d.tipoPagamento || (b === '341' || b === '033' ? '30' : '20')), // Santander: Folha (30) por padrão
     tipo_pagamento_outros: d.tipoPagamentoOutros ? String(d.tipoPagamentoOutros) : null,
     convenio: texto(d.convenio, 20)?.replace(/\s+/g, '') || null, agencia_dv: String(d.agenciaDv ?? '').trim().toUpperCase().slice(0, 1) || null,
     endereco: texto(d.endereco, 100), numero: texto(d.numero, 10), complemento: texto(d.complemento, 50), cidade: texto(d.cidade, 60),
