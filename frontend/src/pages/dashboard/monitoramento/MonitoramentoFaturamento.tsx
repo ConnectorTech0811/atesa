@@ -5,13 +5,15 @@ import { OpcoesEscala, obterOpcoesEscala } from '../../../api/escalaFaturamentoA
 import PainelFechamento from './PainelFechamento';
 import RegrasComissao from './RegrasComissao';
 import ProdutividadeProcessos from './ProdutividadeProcessos';
+import PlanilhaValoresAba from './PlanilhaValoresAba';
 import { useAuth } from '../../../auth/AuthContext';
 import { usePermissoes } from '../../../auth/PermissoesContext';
 import { calcularAcessoSupervisao } from '../../../auth/acessoFaturamento';
 
 // Produtividade e processos de faturamento ficam na Supervisão; aqui só para quem não vê a Supervisão
 // Prefeituras (NFS-e / ISS) foram para o menu Taxas e Impostos (2026-11-26)
-type AbaFaturamento = 'produtividade' | 'fechamento' | 'comissoes';
+// Planilha de valores (R$) saiu da Supervisão e veio para cá (pedido do Caio, 2026-12-30)
+type AbaFaturamento = 'produtividade' | 'valores' | 'fechamento' | 'comissoes';
 
 export const MonitoramentoFaturamento: React.FC = () => {
   const { showToast } = useToast();
@@ -19,10 +21,10 @@ export const MonitoramentoFaturamento: React.FC = () => {
   const { usuario } = useAuth();
   const { permissoes } = usePermissoes();
   const produtividadeAqui = !calcularAcessoSupervisao(usuario?.perfil, permissoes);
-  const [aba, setAba] = useState<AbaFaturamento>(produtividadeAqui ? 'produtividade' : 'fechamento');
+  const [aba, setAba] = useState<AbaFaturamento>('valores');
   const abas: [AbaFaturamento, string][] = [
     ...(produtividadeAqui ? [['produtividade', 'Produtividade e processos'] as [AbaFaturamento, string]] : []),
-    ['fechamento', 'Fechamento'], ['comissoes', 'Regras de comissão'],
+    ['valores', 'Planilha de valores (R$)'], ['fechamento', 'Fechamento'], ['comissoes', 'Regras de comissão'],
   ];
 
   useEffect(() => {
@@ -43,7 +45,7 @@ export const MonitoramentoFaturamento: React.FC = () => {
             </svg>
             Faturamento
           </h1>
-          <p>Fechamento e regras de comissão. Prefeituras (NFS-e / ISS) e a planilha de valores ficam em Taxas e Impostos. A produtividade e o processo de faturamento ficam na Supervisão, aba Produtividade e Processos.</p>
+          <p>Planilha de faturamento com valores (R$), fechamento e regras de comissão. Prefeituras (NFS-e / ISS) ficam em Taxas e Impostos. A produtividade e o processo de faturamento ficam na Supervisão, aba Produtividade e Processos.</p>
         </div>
       </div>
 
@@ -54,6 +56,7 @@ export const MonitoramentoFaturamento: React.FC = () => {
       </div>
 
       {aba === 'produtividade' && produtividadeAqui && <ProdutividadeProcessos embutido />}
+      {aba === 'valores' && <PlanilhaValoresAba />}
       {aba === 'fechamento' && <PainelFechamento />}
       {aba === 'comissoes' && <RegrasComissao empresas={opcoes.empresas} />}
     </div>

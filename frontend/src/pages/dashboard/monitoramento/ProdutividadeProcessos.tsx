@@ -33,7 +33,6 @@ import {
 import ProcessoFaturamento from './ProcessoFaturamento';
 import HorasMensaisCliente from './HorasMensaisCliente';
 import { usePermissoes } from '../../../auth/PermissoesContext';
-import PlanilhaValoresFaturamento from './PlanilhaValoresFaturamento';
 
 // Competência padrão: mês anterior (o cliente envia os valores após o fechamento)
 const competenciaPadrao = (() => {
@@ -568,10 +567,9 @@ export const ProdutividadeProcessos: React.FC<{ embutido?: boolean }> = ({ embut
         </div>
       )}
 
-      {/* ── 3. Planilha de faturamento com valores (R$) ── */}
-      <PlanilhaValoresFaturamento empresaId={empresaId} planilha={planilha} />
+      {/* A planilha com valores (R$) foi para o menu Faturamento (pedido do Caio, 2026-12-30) */}
 
-      {/* ── 4. Processo de faturamento ── */}
+      {/* ── 3. Processo de faturamento ── */}
       <ProcessoFaturamento empresaId={empresaId} competencia={competencia} nomeEmpresa={nomeCliente}
         bloqueioCriacao={clienteLiberado ? '' : motivoBloqueio} />
     </div>

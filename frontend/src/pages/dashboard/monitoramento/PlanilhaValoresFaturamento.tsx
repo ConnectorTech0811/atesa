@@ -93,9 +93,9 @@ export const PlanilhaValoresFaturamento: React.FC<Props> = ({ empresaId, planilh
     <div className="monitoramento-table-card">
       <div className="table-card-header">
         <div>
-          <h3 className="table-card-title">3. Planilha de Faturamento — Valores (R$)</h3>
+          <h3 className="table-card-title">Planilha de Faturamento — Valores (R$)</h3>
           <p style={{ margin: '4px 0 0 0', fontSize: 13, color: '#64748b' }}>
-            Quantidades da planilha de produtividade (card 2) × valores da vaga no Parâmetro, com DAR, taxa administrativa, NF, retenções e valor da fatura.
+            Quantidades da planilha de produtividade (Supervisão → Produtividade e Processos) × valores da vaga no Parâmetro, com DAR, taxa administrativa, NF, retenções e valor da fatura.
           </p>
         </div>
         {planilha && params && (
@@ -137,7 +137,7 @@ export const PlanilhaValoresFaturamento: React.FC<Props> = ({ empresaId, planilh
       )}
 
       {empresaId && ref && !planilha && (
-        <p style={{ padding: '18px 24px', margin: 0, color: '#94a3b8', fontSize: 13 }}>Gere a planilha no card 2 para calcular os valores.</p>
+        <p style={{ padding: '18px 24px', margin: 0, color: '#94a3b8', fontSize: 13 }}>Sem quantidades apuradas para este cliente na competência.</p>
       )}
 
       {planilha && params && (
